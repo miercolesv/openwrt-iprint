@@ -1,0 +1,16 @@
+{
+	"luci-app-iprint": {
+		"description": "Manage the IPP printer bridge",
+		"read": {
+			"uci": [ "iprint" ],
+			"ubus": {
+				"luci.iprint": [ "status", "log" ],
+				"network.interface": [ "dump" ]
+			}
+		},
+		"write": {
+			"uci": [ "iprint" ],
+			"ubus": { "luci.iprint": [ "control" ] }
+		}
+	}
+}

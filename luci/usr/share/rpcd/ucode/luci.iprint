@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+'use strict';
+
+import { popen } from 'fs';
+import { connect } from 'ubus';
+import { cursor } from 'uci';
+import { init_action, init_enabled } from 'luci.sys';
+
+const bus = connect();
+
+function configured() {
+	const value = cursor().get('iprint', 'main', 'enabled');
+	return index(['1', 'on', 'yes', 'true', 'enabled'], value) >= 0;
+}
+
+function control(action) {
+	switch (action) {
+	case 'stop':
+	case 'disable':
+		break;
+	case 'start':
+	case 'restart':
+	case 'enable':
+		if (!configured())
+			return { error: 'disabled' };
+
+		for (let service in ['dbus', 'avahi-daemon']) {
+			if (action == 'enable' && init_action(service, 'enable') !== 0)
+				return { error: service };
+
+			if (init_action(service, 'running') !== 0 && init_action(service, 'start') !== 0)
+				return { error: service };
+		}
+		break;
+	default:
+		return { error: 'invalid' };
+	}
+
+	if (action == 'enable') {
+		if (init_action('iprint', 'enable') !== 0)
+			return { error: 'iprint' };
+		action = 'start';
+	}
+
+	return init_action('iprint', action) === 0 ? { ok: true } : { error: 'iprint' };
+}
+
+return {
+	'luci.iprint': {
+		status: {
+			call: function() {
+				const service = bus.call('service', 'list', { name: 'iprint' });
+				if (service == null)
+					return { error: 'procd' };
+
+				const instances = service.iprint?.instances;
+				const printer = instances?.printer;
+				const args = printer?.command || [];
+				const host = index(args, '-n');
+				return {
+					enabled: configured(),
+					boot: init_enabled('iprint'),
+					printer: !!printer?.running,
+					discovery: !!instances?.discovery?.running,
+					address: printer?.running && host >= 0 ? args[host + 1] : null
+				};
+			}
+		},
+		control: {
+			args: { action: '' },
+			call: (req) => control(req.args.action)
+		},
+		log: {
+			call: function() {
+				const fd = popen('/sbin/logread -l 250 -e iprint', 'r');
+				if (!fd)
+					return { error: 'logread' };
+				const text = fd.read('all');
+				return fd.close() == 0 ? { text } : { error: 'logread' };
+			}
+		}
+	}
+};
