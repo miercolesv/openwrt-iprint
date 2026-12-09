@@ -1,0 +1,162 @@
+--- a/tools/ippeveprinter.c
++++ b/tools/ippeveprinter.c
+@@ -1430,9 +1430,7 @@
+ #ifndef _WIN32
+   char			path[1024];	/* Full path to command */
+ #endif /* !_WIN32 */
+-  unsigned char		sha256[32];	/* SHA-256 digest/sum */
+-  char			uuid_data[1024],/* Data to hash for printer-uuid */
+-			uuid[128],	/* printer-uuid */
++  char                  uuid[128],	/* printer-uuid */
+ 			*iconsptr;	/* Pointer into icons string */
+   int			k_supported;	/* Maximum file size supported */
+   int			num_formats;	/* Number of supported document formats */
+@@ -1463,11 +1461,9 @@
+   static const int	ops[] =		/* operations-supported values */
+   {
+     IPP_OP_PRINT_JOB,
+-    IPP_OP_PRINT_URI,
+     IPP_OP_VALIDATE_JOB,
+     IPP_OP_CREATE_JOB,
+     IPP_OP_SEND_DOCUMENT,
+-    IPP_OP_SEND_URI,
+     IPP_OP_CANCEL_JOB,
+     IPP_OP_GET_JOB_ATTRIBUTES,
+     IPP_OP_GET_JOBS,
+@@ -1575,15 +1571,6 @@
+     "separate-documents-uncollated-copies",
+     "separate-documents-collated-copies"
+   };
+-  static const char * const reference_uri_schemes_supported[] =
+-  {					/* reference-uri-schemes-supported */
+-    "file",
+-    "ftp",
+-    "http"
+-#ifdef HAVE_TLS
+-    , "https"
+-#endif /* HAVE_TLS */
+-  };
+ #ifdef HAVE_TLS
+   static const char * const uri_authentication_supported[] =
+   {					/* uri-authentication-supported values */
+@@ -1772,19 +1759,15 @@
+     }
+   }
+ 
+-  if ((printer->ipv6 = create_listener(servername, printer->port, AF_INET6)) < 0)
+-  {
+-    perror("Unable to create IPv6 listener");
++
++ /*
++  * Prepare values for the printer attributes...
++  */
++
++  const char *instance = getenv("IPRINT_UUID");
++  if (!instance || strlen(instance) != 36)
+     goto bad_printer;
+-  }
+-
+- /*
+-  * Prepare values for the printer attributes...
+-  */
+-
+-  snprintf(uuid_data, sizeof(uuid_data), "_IPPEVEPRINTER_:%s:%d:%s", printer->hostname, printer->port, printer->name);
+-  cupsHashData("sha2-256", (unsigned char *)uuid_data, strlen(uuid_data), sha256, sizeof(sha256));
+-  snprintf(uuid, sizeof(uuid), "urn:uuid:%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", sha256[0], sha256[1], sha256[3], sha256[4], sha256[5], sha256[6], (sha256[10] & 15) | 0x30, sha256[11], (sha256[15] & 0x3f) | 0x40, sha256[16], sha256[20], sha256[21], sha256[25], sha256[26], sha256[30], sha256[31]);
++  snprintf(uuid, sizeof(uuid), "urn:uuid:%s", instance);
+ 
+   if (Verbosity)
+   {
+@@ -1904,7 +1887,7 @@
+   ippAddBoolean(printer->attrs, IPP_TAG_PRINTER, "job-ids-supported", 1);
+ 
+   /* job-k-octets-supported */
+-  ippAddRange(printer->attrs, IPP_TAG_PRINTER, "job-k-octets-supported", 0, k_supported);
++  ippAddRange(printer->attrs, IPP_TAG_PRINTER, "job-k-octets-supported", 0, k_supported < 24576 ? k_supported : 24576);
+ 
+   /* job-priority-default */
+   ippAddInteger(printer->attrs, IPP_TAG_PRINTER, IPP_TAG_INTEGER, "job-priority-default", 50);
+@@ -1976,7 +1959,6 @@
+   ippAddString(printer->attrs, IPP_TAG_PRINTER, IPP_TAG_URI, "printer-uuid", NULL, uuid);
+ 
+   /* reference-uri-scheme-supported */
+-  ippAddStrings(printer->attrs, IPP_TAG_PRINTER, IPP_CONST_TAG(IPP_TAG_URISCHEME), "reference-uri-schemes-supported", (int)(sizeof(reference_uri_schemes_supported) / sizeof(reference_uri_schemes_supported[0])), NULL, reference_uri_schemes_supported);
+ 
+   /* uri-authentication-supported */
+ #ifdef HAVE_TLS
+@@ -2393,6 +2375,7 @@
+ {
+   char			filename[1024],	/* Filename buffer */
+ 			buffer[4096];	/* Copy buffer */
++  size_t                received = 0;
+   ssize_t		bytes;		/* Bytes read */
+   cups_array_t		*ra;		/* Attributes to send in response */
+   _cups_thread_t        t;              /* Thread */
+@@ -2416,6 +2399,14 @@
+ 
+   while ((bytes = httpRead2(client->http, buffer, sizeof(buffer))) > 0)
+   {
++    if ((received += (size_t)bytes) > 24U * 1024U * 1024U)
++    {
++      close(job->fd);
++      job->fd = -1;
++      unlink(filename);
++      respond_ipp(client, IPP_STATUS_ERROR_REQUEST_ENTITY, "Document exceeds 24 MiB.");
++      goto abort_job;
++    }
+     if (write(job->fd, buffer, (size_t)bytes) < bytes)
+     {
+       int error = errno;		/* Write error */
+@@ -6555,10 +6546,6 @@
+ 		ipp_print_job(client);
+ 		break;
+ 
+-	    case IPP_OP_PRINT_URI :
+-		ipp_print_uri(client);
+-		break;
+-
+ 	    case IPP_OP_VALIDATE_JOB :
+ 		ipp_validate_job(client);
+ 		break;
+@@ -6569,10 +6556,6 @@
+ 
+ 	    case IPP_OP_SEND_DOCUMENT :
+ 		ipp_send_document(client);
+-		break;
+-
+-	    case IPP_OP_SEND_URI :
+-		ipp_send_uri(client);
+ 		break;
+ 
+ 	    case IPP_OP_CANCEL_JOB :
+@@ -6878,8 +6861,10 @@
+ 
+     if (mystdout < 0)
+     {
+-      if ((mystdout = open("/dev/null", O_WRONLY | O_BINARY)) < 0)
+-        fprintf(stderr, "[Job %d] Unable to redirect command output to /dev/null: %s", job->id, strerror(errno));
++      for (int n = 0; n < myenvc; n ++)
++        free(myenvp[n]);
++      job->state = IPP_JSTATE_ABORTED;
++      goto error;
+     }
+ 
+     if (pipe(mypipe))
+@@ -7080,6 +7065,8 @@
+ 
+   error:
+ 
++  if (job->filename && !KeepFiles)
++    unlink(job->filename);
+   job->completed           = time(NULL);
+   job->printer->state      = IPP_PSTATE_IDLE;
+   job->printer->active_job = NULL;
+@@ -8882,7 +8869,7 @@
+               y_min = ippGetRange(y_dim, 0, &y_max);
+             }
+ 
+-	    if ((x_value < x_min || x_value > x_max) && (y_value < y_min || y_value > y_max))
++	    if (x_value >= x_min && x_value <= x_max && y_value >= y_min && y_value <= y_max)
+ 	      break;
+ 	  }
+ 

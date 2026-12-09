@@ -1,0 +1,5 @@
+#!/bin/sh
+if [ -z "$IPKG_INSTROOT" ] && [ -x /etc/init.d/iprint ]; then
+    /etc/init.d/iprint stop
+    /etc/init.d/iprint disable
+fi

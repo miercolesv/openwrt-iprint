@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+set -euo pipefail
+umask 022
+repo=$(cd "$(dirname "$0")/.." && pwd)
+build=${BUILD_DIR:-"$repo/build"}
+mkdir -p "$build"
+build=$(cd "$build" && pwd)
+cd "$build"
+fetch() {
+    local archive=$1 url=$2 hash=$3
+    if [[ ! -f $archive ]]; then
+        curl --fail --location --retry 3 "$url" -o "$archive.part"
+        mv "$archive.part" "$archive"
+    fi
+    echo "$hash  $archive" | sha256sum --check
+}
+fetch cups-2.4.16.tgz https://codeload.github.com/OpenPrinting/cups/tar.gz/refs/tags/v2.4.16 051f4bbfa10924ea399e2a8bef2d94fa3cd8dc8876c5fb4e0a57d23396203395
+fetch brlaser-6.2.8.tgz https://codeload.github.com/Owl-Maintain/brlaser/tar.gz/refs/tags/v6.2.8 16dae855aa7fff0eef0c05398fab37678243d7d610fa5f9af0d3a2cc9bf08cb0
+
+mode=${1:-openwrt}
+args=()
+case "$mode" in
+native) CC=gcc; CXX=g++;;
+openwrt)
+    sdk=$(cd "${SDK:?Set SDK to an extracted 25.12.6 mediatek/filogic SDK}" && pwd)
+    toolchain="$sdk/staging_dir/toolchain-aarch64_cortex-a53_gcc-14.3.0_musl"
+    export STAGING_DIR_HOST="$sdk/staging_dir/host"
+    export STAGING_DIR="$sdk/staging_dir/target-aarch64_cortex-a53_musl"
+    prefix="$toolchain/bin/aarch64-openwrt-linux-musl"
+    CC="$prefix-gcc"; CXX="$prefix-g++"
+    export AR="$prefix-ar" RANLIB="$prefix-ranlib" STRIP="$prefix-strip"
+    export PKG_CONFIG=/bin/false
+    args+=(--host=aarch64-openwrt-linux-musl --build=x86_64-linux-gnu)
+    ;;
+*) echo 'Usage: scripts/build [openwrt|native]' >&2; exit 2;;
+esac
+export CC CXX
+# Re-extract into a fresh directory so switching toolchains or retrying never
+# reuses stale configure results, objects or partially applied patches.
+tmp=$(mktemp -d "$build/$mode.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp"/{cups,br}
+tar xzf cups-2.4.16.tgz -C "$tmp/cups" --strip-components=1
+tar xzf brlaser-6.2.8.tgz -C "$tmp/br" --strip-components=1
+cd "$tmp/cups"
+patch -p1 < "$repo/patches/router.patch"
+export CFLAGS="-Os -fPIC -ffunction-sections -fdata-sections"
+export LDFLAGS="-Wl,--gc-sections"
+./configure "${args[@]}" --disable-shared --enable-static --with-tls=no \
+    --with-dnssd=no --disable-pam --disable-dbus --disable-libusb --disable-gssapi \
+    --disable-libpaper ac_cv_header_zlib_h=no
+make -j"${JOBS:-4}" -C cups libcups.a
+make -C tools ippeveprinter-static
+dest="$tmp/root"
+bin="$dest/usr/libexec/iprint"
+install -d "$bin"
+install -m755 tools/ippeveprinter-static "$bin/server"
+"$CXX" -std=c++11 -Os -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -I. -I"$tmp/br/src" "$repo/src/hl1210w.cc" "$tmp/br/src/job.cc" "$tmp/br/src/line.cc" \
+    cups/libcups.a -lpthread -lm -o "$bin/hl1210w"
+install -Dm644 "$repo/files/hl1210w.conf" "$dest/usr/share/iprint/hl1210w.conf"
+install -Dm644 "$repo/files/iprint.config" "$dest/etc/config/iprint"
+install -Dm755 "$repo/files/iprint.init" "$dest/etc/init.d/iprint"
+install -Dm644 LICENSE "$dest/usr/share/licenses/iprint/CUPS"
+install -Dm644 "$tmp/br/COPYING" "$dest/usr/share/licenses/iprint/brlaser"
+if [[ $mode == native ]]; then
+    mkdir -p "$build/native"
+    cp --remove-destination -R "$dest/." "$build/native/"
+    exit
+fi
+"$STRIP" "$bin/server" "$bin/hl1210w"
+apk="$sdk/staging_dir/host/bin/apk"
+install -d "$dest/lib/apk/packages"
+printf '/etc/config/iprint\n' >"$dest/lib/apk/packages/iprint.conffiles"
+result="$build/iprint-0.1.0-r1.aarch64_cortex-a53.apk"
+"$sdk/staging_dir/host/bin/fakeroot" "$apk" mkpkg --info name:iprint \
+    --info version:0.1.0-r1 --info arch:aarch64_cortex-a53 \
+    --info 'description:Driverless LAN printing for the Brother HL-1210W' \
+    --info 'license:GPL-2.0-or-later AND Apache-2.0' \
+    --info 'depends:libc libgcc1 libstdcpp6 avahi-dbus-daemon avahi-utils' \
+    --script "pre-deinstall:$repo/files/pre-deinstall" --files "$dest" --output "$result"
+sha256sum "$result"
