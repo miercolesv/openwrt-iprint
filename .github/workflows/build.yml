@@ -159,6 +159,6 @@ jobs:
           if [ -n "$FEED_URL" ] && [ "$FEED_KEY_SET" = true ]; then
             notes="Install or update on the router: wget -O - $FEED_URL/install.sh | sh"
           else
-            notes="Install: copy both .apk files to the router's /tmp and run apk add --allow-untrusted /tmp/iprint-*.apk /tmp/luci-app-iprint-*.apk"
+            notes="Install or update: download both .apk files and SHA256SUMS, then follow Install or Update in the README."
           fi
           gh release create "$tag" build/*.apk build/SHA256SUMS --target "$GITHUB_SHA" --title "$tag" --notes "$notes"

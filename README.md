@@ -6,15 +6,14 @@ The packages target **OpenWrt 25.12.6, mediatek/filogic, aarch64_cortex-a53**, i
 
 ## Install
 
-Each release on the repository's Releases page carries the two packages and `SHA256SUMS`. When the signed package feed is published (see [Publishing](#publishing)), the release notes give the one command to run on the router:
+The packages are attached to each release on the repository's **Releases** page: `iprint-VERSION.aarch64_cortex-a53.apk`, `luci-app-iprint-VERSION.noarch.apk` and `SHA256SUMS`. The repository is private, so download them while signed in to GitHub, either from the latest release's **Assets** or with the GitHub CLI. Use an empty directory, so the commands below match only one version.
 
 ```sh
-wget -O - https://FEED.pages.dev/install.sh | sh
+mkdir iprint-release && cd iprint-release
+gh release download --repo miercolesv/openwrt-iprint --pattern '*.apk' --pattern SHA256SUMS
 ```
 
-The installer trusts the feed's signing key, adds the feed, and installs the bridge, plus the LuCI add-on when LuCI is present. It also moves a bridge installed from files onto the feed. Later updates arrive with `apk update && apk upgrade`.
-
-Without the feed, download both `.apk` files and `SHA256SUMS` from the latest release. In that directory on your computer, run the following. Substitute the router's SSH address if the default differs.
+In that directory on your computer, check the files and copy them to the router. Substitute the router's SSH address if the default differs.
 
 ```sh
 sha256sum -c SHA256SUMS
@@ -22,7 +21,7 @@ scp -O iprint-*.apk luci-app-iprint-*.apk root@192.168.1.1:/tmp/
 ssh root@192.168.1.1
 ```
 
-On the router, check the board and available overlay storage. Install the dependencies from the OpenWrt feeds and the two unsigned packages from `/tmp`. If the bridge is already installed, you can install the LuCI add-on by itself.
+On the router, check the board and available overlay storage. Install the dependencies from the OpenWrt feeds, then the two unsigned packages from `/tmp`, and remove the copies. If the bridge is already installed, you can install the LuCI add-on by itself.
 
 ```sh
 ubus call system board
@@ -30,9 +29,23 @@ df -h /overlay
 apk update
 apk add libstdcpp6 avahi-dbus-daemon avahi-utils
 apk add --allow-untrusted /tmp/iprint-*.apk /tmp/luci-app-iprint-*.apk
+rm -f /tmp/iprint-*.apk /tmp/luci-app-iprint-*.apk
 ```
 
 The publisher uses the D-Bus variant of Avahi. If the router already runs the conflicting no-D-Bus variant, review its existing services before switching. Installing the bridge reloads the D-Bus configuration so that Avahi can register even when D-Bus was installed in the same session. In a clean package database the resolver calculated 4.5 MiB installed including dependencies. A running router already has some of these packages.
+
+### Update
+
+Download the newer release into a new empty directory and repeat the `sha256sum -c` and `scp` steps above. The dependencies are already installed, so on the router only install the new packages, remove the copies and restart the bridge, which keeps running the old version until then:
+
+```sh
+apk add --allow-untrusted /tmp/iprint-*.apk /tmp/luci-app-iprint-*.apk
+rm -f /tmp/iprint-*.apk /tmp/luci-app-iprint-*.apk
+/etc/init.d/iprint restart
+apk list -I iprint luci-app-iprint
+```
+
+The last command shows the installed versions. apk only replaces a package with a newer version. Your settings in `/etc/config/iprint` are kept; when a release changes the default file, apk saves it next to yours as `/etc/config/iprint.apk-new`, which you can delete. If LuCI was open, sign out and back in to load the new page.
 
 ## Set up the bridge in LuCI
 
@@ -102,7 +115,13 @@ The LuCI add-on was installed and tested in a browser against OpenWrt 25.12.6 ru
 
 `.github/workflows/build.yml` lints, builds and tests every pull request and push to `main`: native build and smoke test, SDK packages, the smoke test on the ARM64 package under QEMU, and `tests/packages.sh`. The packages are kept as a workflow artifact. On `main`, a `VERSION` that has no release yet gets a GitHub release with the packages; apk does not reinstall a version a router already has, so every change to the packages needs a new `VERSION`.
 
-To publish the signed feed with each release:
+Optionally, CI also publishes a signed package feed with each release. Routers then install and update with one command instead of copying files:
+
+```sh
+wget -O - https://<project>.pages.dev/install.sh | sh
+```
+
+The installer trusts the feed's signing key, adds the feed, installs the bridge plus the LuCI add-on when LuCI is present, and moves a bridge installed from files onto the feed. Later updates arrive with `apk update && apk upgrade`. To set the feed up:
 
 1. On your computer, create the signing key and keep the file somewhere safe. If it is lost, every router has to trust a new key.
 
