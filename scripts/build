@@ -45,7 +45,8 @@ tar xzf cups-2.4.16.tgz -C "$tmp/cups" --strip-components=1
 tar xzf brlaser-6.2.8.tgz -C "$tmp/br" --strip-components=1
 cd "$tmp/cups"
 patch -p1 < "$repo/patches/router.patch"
-export CFLAGS="-Os -fPIC -ffunction-sections -fdata-sections"
+# Keep the temporary build path out of __FILE__ strings in the binaries.
+export CFLAGS="-Os -fPIC -ffunction-sections -fdata-sections -ffile-prefix-map=$tmp/="
 export LDFLAGS="-Wl,--gc-sections"
 ./configure "${args[@]}" --disable-shared --enable-static --with-tls=no \
     --with-dnssd=no --disable-pam --disable-dbus --disable-libusb --disable-gssapi \
@@ -55,8 +56,11 @@ make -C tools ippeveprinter-static
 dest="$tmp/root"
 bin="$dest/usr/libexec/iprint"
 install -d "$bin"
-install -m755 tools/ippeveprinter-static "$bin/server"
-"$CXX" -std=c++11 -Os -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections \
+install -m755 tools/ippeveprinter-static "$bin/iprint-server"
+# procd tags captured output with the command's file name; both names
+# contain "iprint" so the LuCI log view can select them.
+ln -s /usr/bin/avahi-publish "$bin/iprint-discovery"
+"$CXX" -std=c++11 -Os -fPIC -ffunction-sections -fdata-sections -ffile-prefix-map="$tmp/"= -Wl,--gc-sections \
     -I. -I"$tmp/br/src" "$repo/src/hl1210w.cc" "$tmp/br/src/job.cc" "$tmp/br/src/line.cc" \
     cups/libcups.a -lpthread -lm -o "$bin/hl1210w"
 install -Dm644 "$repo/files/hl1210w.conf" "$dest/usr/share/iprint/hl1210w.conf"
@@ -67,15 +71,17 @@ install -Dm644 "$tmp/br/COPYING" "$dest/usr/share/licenses/iprint/brlaser"
 if [[ $mode == native ]]; then
     mkdir -p "$build/native"
     cp --remove-destination -R "$dest/." "$build/native/"
+    # Test tool: decodes captured printer data back to PBM images.
+    "$CXX" -std=c++11 -O2 "$tmp/br/src/brdecode.cc" -o "$build/brdecode"
     exit
 fi
-"$STRIP" "$bin/server" "$bin/hl1210w"
+"$STRIP" "$bin/iprint-server" "$bin/hl1210w"
 apk="$sdk/staging_dir/host/bin/apk"
 install -d "$dest/lib/apk/packages"
 printf '/etc/config/iprint\n' >"$dest/lib/apk/packages/iprint.conffiles"
-result="$build/iprint-0.1.0-r1.aarch64_cortex-a53.apk"
+result="$build/iprint-0.1.0-r2.aarch64_cortex-a53.apk"
 "$sdk/staging_dir/host/bin/fakeroot" "$apk" mkpkg --info name:iprint \
-    --info version:0.1.0-r1 --info arch:aarch64_cortex-a53 \
+    --info version:0.1.0-r2 --info arch:aarch64_cortex-a53 \
     --info 'description:Driverless LAN printing for the Brother HL-1210W' \
     --info 'license:GPL-2.0-or-later AND Apache-2.0' \
     --info 'depends:libc libgcc1 libstdcpp6 avahi-dbus-daemon avahi-utils' \

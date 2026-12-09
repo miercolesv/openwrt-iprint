@@ -23,12 +23,15 @@ start_service() {
     mac=$(cat "/sys/class/net/$device/address") || return 1
     uuid=$(printf 'openwrt-iprint:%s' "$mac" | md5sum | cut -c1-32 |
         sed 's/^\(........\)\(....\).\(...\).\(...\)\(............\)$/\1-\2-3\3-8\4-\5/')
+    # Set modes explicitly: rpcd starts services with umask 077, and the
+    # server runs as nobody.
     mkdir -p /var/run/iprint/spool || return 1
+    chmod 0755 /var/run/iprint
     chmod 0700 /var/run/iprint/spool
     chown nobody:nogroup /var/run/iprint/spool || return 1
 
     procd_open_instance printer
-    procd_set_param command /usr/libexec/iprint/server -n "$addr" -p 8631 -r off \
+    procd_set_param command /usr/libexec/iprint/iprint-server -n "$addr" -p 8631 -r off \
         --no-web-forms -a /usr/share/iprint/hl1210w.conf -d /var/run/iprint/spool \
         -c /usr/libexec/iprint/hl1210w -D "socket://$printer:9100" "$name"
     procd_set_param env IPRINT_UUID="$uuid"
@@ -39,7 +42,7 @@ start_service() {
     procd_close_instance
 
     procd_open_instance discovery
-    procd_set_param command /usr/bin/avahi-publish -s -f \
+    procd_set_param command /usr/libexec/iprint/iprint-discovery -s -f \
         --subtype=_universal._sub._ipp._tcp --subtype=_print._sub._ipp._tcp -- \
         "$name" _ipp._tcp 8631 txtvers=1 qtotal=1 rp=ipp/print \
         'ty=Brother HL-1210W' 'product=(Brother HL-1210W)' \

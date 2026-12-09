@@ -14,9 +14,12 @@
 #include <vector>
 
 namespace {
-// At 600 dpi, the upstream br1210 profile specifies 8 pt on each side and
-// at the top, and 16 pt at the bottom. Input raster covers the entire sheet.
-constexpr unsigned side = 67, top = 67, bottom = 133;
+// The printer places the first raster row and column 0.16811 in from the
+// sheet edges, the printable-area margin Brother uses for its monochrome
+// laser raster on every side: 101 dots at 600 dpi. Input raster covers the
+// entire sheet, so crop it to that area. hl1210w.conf advertises the same
+// margins (4.27 mm).
+constexpr unsigned side = 101, top = 101, bottom = 101;
 constexpr unsigned char bayer[4][4] = {
     {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}
 };

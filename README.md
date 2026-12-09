@@ -10,7 +10,7 @@ On your computer, open the repository's `dist` directory and run the following. 
 
 ```sh
 sha256sum -c SHA256SUMS
-scp -O iprint-0.1.0-r1.aarch64_cortex-a53.apk luci-app-iprint-0.1.0-r1.noarch.apk root@192.168.1.1:/tmp/
+scp -O iprint-0.1.0-r2.aarch64_cortex-a53.apk luci-app-iprint-0.1.0-r1.noarch.apk root@192.168.1.1:/tmp/
 ssh root@192.168.1.1
 ```
 
@@ -21,7 +21,7 @@ ubus call system board
 df -h /overlay
 apk update
 apk add libstdcpp6 avahi-dbus-daemon avahi-utils
-apk add --allow-untrusted /tmp/iprint-0.1.0-r1.aarch64_cortex-a53.apk /tmp/luci-app-iprint-0.1.0-r1.noarch.apk
+apk add --allow-untrusted /tmp/iprint-0.1.0-r2.aarch64_cortex-a53.apk /tmp/luci-app-iprint-0.1.0-r1.noarch.apk
 ```
 
 The publisher uses the D-Bus variant of Avahi. If the router already runs the conflicting no-D-Bus variant, review its existing services before switching. In a clean package database the resolver calculated 4.5 MiB installed including dependencies. A running router already has some of these packages.
@@ -63,7 +63,7 @@ uci commit iprint
 - On a Linux client, query the router directly with `ipptool -tv ipp://ROUTER_LAN_IP:8631/ipp/print get-printer-attributes.test`. Test with a one-page document before sending a longer job.
 - If the IPP query succeeds but phones cannot find the printer, check Avahi, client isolation and multicast DNS (UDP 5353). If the printer appears but a job aborts, open **Services → Printer Bridge → View log** and check the printer IP and port. The print queue accepts Apple Raster and PWG Raster. A raw PDF submission needs a client that renders it first.
 
-The first version advertises monochrome, simplex, 600 dpi, one copy, A4 and US Letter. It accepts one job at a time and spools up to 24 MiB per document in volatile storage. “Completed” means the backend delivered the data over TCP. The service does not collect the printer's physical page or paper-jam status. There is no scanner service.
+The first version advertises monochrome, simplex, 600 dpi, one copy, A4 and US Letter, with a 4.27 mm unprintable margin on every side, the printable area Brother uses for its monochrome lasers. It accepts one job at a time and spools up to 24 MiB per document in volatile storage. “Completed” means the backend delivered the data over TCP. The service does not collect the printer's physical page or paper-jam status. There is no scanner service.
 
 To remove the bridge, run `/etc/init.d/iprint stop` followed by `apk del luci-app-iprint iprint` if both packages are installed. Independently installed shared services can continue running.
 
@@ -77,14 +77,14 @@ export SDK=/absolute/path/to/openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_mus
 ./scripts/build-luci
 ```
 
-The bridge build verifies the two upstream source archives, cross-compiles the server and renderer, and packages them using the SDK's apk tool. The LuCI build packages the view, menu and RPC methods independently. Both APKs are written to `build/`. To exercise a native build on Linux, install Python 3 and `ipptool` (Debian package `cups-ipp-utils`) and run:
+The bridge build verifies the two upstream source archives, cross-compiles the server and renderer, and packages them using the SDK's apk tool. The server is installed as `iprint-server` and discovery runs as `iprint-discovery`, a link to `avahi-publish`, so their system log lines carry the bridge's name. The LuCI build packages the view, menu and RPC methods independently. Both APKs are written to `build/`. To exercise a native build on Linux, install Python 3 and `ipptool` (Debian package `cups-ipp-utils`) and run:
 
 ```sh
 ./scripts/build native
 python3 tests/smoke.py build/native
 ```
 
-The smoke test checks A4 and Letter media negotiation, sends matching test pages through the IPP service, compares the Brother bytes captured on a local socket, and checks that an offline backend aborts the job and releases the spool file. The two small raster fixtures contain the same synthetic gray square on Letter paper. The test passed with the native build and with the extracted ARM64 package under QEMU user-mode emulation. The package dependencies resolved against the 25.12.6 release feeds. The LuCI add-on was installed and tested in a browser against OpenWrt 25.12.6 running under full-system ARM64 emulation, including setup, live status, service controls, logs and read-only access. Physical printing, discovery from actual phones and service startup on a live WR3000H remain hardware tests.
+The smoke test checks A4 and Letter media negotiation, sends matching test pages through the IPP service, compares the Brother bytes captured on a local socket, decodes them with brlaser's `brdecode` (built by the native build) to check that the page is cropped to the advertised margins, and checks that an offline backend aborts the job and releases the spool file. The two small raster fixtures contain the same synthetic gray square on Letter paper. The test passed with the native build and with the extracted ARM64 package under QEMU user-mode emulation. The package dependencies resolved against the 25.12.6 release feeds. The LuCI add-on was installed and tested in a browser against OpenWrt 25.12.6 running under full-system ARM64 emulation, including setup, live status, service controls, logs and read-only access. Physical printing, discovery from actual phones and service startup on a live WR3000H remain hardware tests.
 
 ## Components and licenses
 

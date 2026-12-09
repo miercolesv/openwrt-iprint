@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shlex
 import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -14,6 +15,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument("root", type=Path, help="native build root or extracted APK")
 parser.add_argument("--ipptool", default="ipptool")
 parser.add_argument("--emulator", help="e.g. 'qemu-aarch64 -L /path/to/musl/sysroot'")
+parser.add_argument("--brdecode", type=Path, default=fixtures.parent / "build/brdecode",
+                    help="brdecode built by scripts/build native")
 args = parser.parse_args()
 root = args.root.resolve()
 binaries = root / "usr/libexec/iprint"
@@ -53,6 +56,78 @@ EXPECT job-state WITH-VALUE {expected} REPEAT-NO-MATCH
 REPEAT-LIMIT 10""", "state")
 
 
+def pwg_ink(path):
+    """Return the sheet size and ink bounding box of a one-page 8-bit sGray PWG raster."""
+    data = path.read_bytes()
+    assert data[:4] == b"RaS2"
+    width, height, _, _, bpp = struct.unpack(">5I", data[376:396])
+    assert bpp == 8
+    pos, y, box = 1800, 0, None
+    while y < height:
+        repeat = data[pos] + 1
+        pos += 1
+        row = bytearray()
+        while len(row) < width:
+            n = data[pos]
+            pos += 1
+            if n == 128:
+                row.extend(b"\xff" * (width - len(row)))
+            elif n > 128:
+                row.extend(data[pos:pos + 257 - n])
+                pos += 257 - n
+            else:
+                row.extend(data[pos:pos + 1] * (n + 1))
+                pos += 1
+        ink = [x for x, v in enumerate(row) if v < 248]  # darkest dither threshold
+        if ink:
+            x0, x1 = min(ink), max(ink)
+            box = (x0, y, x1, y + repeat - 1) if box is None else (
+                min(box[0], x0), box[1], max(box[2], x1), y + repeat - 1)
+        y += repeat
+    return width, height, box
+
+
+def pbm_ink(path):
+    """Return the size and ink bounding box of a P4 image (most significant bit leftmost)."""
+    magic, width, height, pixels = path.read_bytes().split(maxsplit=3)
+    assert magic == b"P4"
+    width, height = int(width), int(height)
+    stride = (width + 7) // 8
+    rows = [pixels[y * stride:(y + 1) * stride] for y in range(height)]
+    inked = [y for y, row in enumerate(rows) if any(row)]
+    x0 = min(8 * i + 8 - b.bit_length()
+             for y in inked for i, b in enumerate(rows[y]) if b)
+    x1 = max(8 * i + 8 - (b & -b).bit_length()
+             for y in inked for i, b in enumerate(rows[y]) if b)
+    return width, height, (x0, inked[0], x1, inked[-1])
+
+
+def margins():
+    """Return the advertised default margins in 600 dpi dots."""
+    reply = check(f"""OPERATION Get-Printer-Attributes
+{common}
+ATTR keyword requested-attributes media-col-default
+STATUS successful-ok""", "margins")
+    return {side: round(int(re.search(rf"media-{side}-margin=(\d+)", reply).group(1)) * 600 / 2540)
+            for side in ("top", "bottom", "left", "right")}
+
+
+def placement(data, m):
+    """Check that the printer data is the sheet cropped to the advertised margins."""
+    (tmp / "page.prn").write_bytes(data)
+    subprocess.run([args.brdecode, tmp / "page.prn", tmp / "page"], check=True,
+                   stderr=subprocess.DEVNULL)
+    sheet_w, sheet_h, sheet_box = pwg_ink(fixtures / "square.pwg")
+    width, height, box = pbm_ink(tmp / "page-1.pbm")
+    assert height == sheet_h - m["top"] - m["bottom"], f"{height} rows printed"
+    assert width == (sheet_w - m["left"] - m["right"] + 7) // 8 * 8, f"{width} columns printed"
+    expected = (sheet_box[0] - m["left"], sheet_box[1] - m["top"],
+                sheet_box[2] - m["left"], sheet_box[3] - m["top"])
+    # Ordered dithering can leave up to three edge dots of a gray area blank.
+    assert all(abs(a - b) <= 3 for a, b in zip(box, expected)), \
+        f"Square printed at {box}, expected {expected}"
+
+
 mimes = {"urf": "image/urf", "pwg": "image/pwg-raster"}
 with tempfile.TemporaryDirectory() as location, socket.create_server(("127.0.0.1", 0)) as sink:
     tmp = Path(location)
@@ -69,7 +144,7 @@ with tempfile.TemporaryDirectory() as location, socket.create_server(("127.0.0.1
         renderer = wrapper
     spool = tmp / "spool"
     spool.mkdir()
-    proc = subprocess.Popen([*emulator, binaries / "server", "-n", "127.0.0.1", "-p", str(port),
+    proc = subprocess.Popen([*emulator, binaries / "iprint-server", "-n", "127.0.0.1", "-p", str(port),
                              "-r", "off", "--no-web-forms", "-a", root / "usr/share/iprint/hl1210w.conf",
                              "-d", spool, "-c", renderer, "-D", f"socket://127.0.0.1:{sink.getsockname()[1]}",
                              "Test HL-1210W"],
@@ -107,10 +182,12 @@ STATUS successful-ok""", "validate")
             assert b"@PJL SET PAPER = LETTER" in data and b"\x1b*b1030m" in data and b"@PJL EOJ" in data
             pages.append(data)
         assert pages[0] == pages[1], "Different printer bytes for identical source pages"
+        placement(pages[0], margins())
         sink.close()
         state(submit("pwg"), 8)  # aborted
         assert not list(spool.iterdir()), "Job files leaked"
-        print(f"PASS: URF/PWG ({len(pages[0])} identical bytes), media selection, offline failure, spool cleanup")
+        print(f"PASS: URF/PWG ({len(pages[0])} identical bytes), media selection, margins and placement, "
+              "offline failure, spool cleanup")
     finally:
         proc.terminate()
         proc.wait(timeout=5)
