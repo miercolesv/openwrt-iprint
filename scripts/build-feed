@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Make a signed apk feed from the packages in build/: packages.adb signed with
+# KEY, the packages under their feed names, the public key and, when FEED_URL
+# is set, the one-command installer.
+# Usage: SDK=... [FEED_URL=https://...] scripts/build-feed KEY OUTDIR
+set -euo pipefail
+umask 022
+repo=$(cd "$(dirname "$0")/.." && pwd)
+build=${BUILD_DIR:-"$repo/build"}
+version=$(cat "$repo/VERSION")
+sdk=$(cd "${SDK:?Set SDK to an extracted 25.12.6 mediatek/filogic SDK}" && pwd)
+export STAGING_DIR_HOST="$sdk/staging_dir/host"
+key=$1 out=$2
+pub=$(openssl pkey -in "$key" -pubout)
+rm -rf "$out"
+mkdir -p "$out"
+# apk fetches NAME-VERSION.apk next to the index.
+cp "$build/iprint-$version.aarch64_cortex-a53.apk" "$out/iprint-$version.apk"
+cp "$build/luci-app-iprint-$version.noarch.apk" "$out/luci-app-iprint-$version.apk"
+"$STAGING_DIR_HOST/bin/apk" mkndx --allow-untrusted --sign-key "$key" \
+    --output "$out/packages.adb" "$out"/*.apk
+printf '%s\n' "$pub" >"$out/iprint-feed.pem"
+if [[ -n ${FEED_URL:-} ]]; then
+    sed "s#@FEED_URL@#${FEED_URL%/}#" "$repo/scripts/install.sh.in" >"$out/install.sh"
+fi
+ls -l "$out"

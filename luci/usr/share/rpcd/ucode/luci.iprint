@@ -1,12 +1,33 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 'use strict';
 
-import { popen } from 'fs';
+import { glob, popen, stat } from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
-import { init_action, init_enabled } from 'luci.sys';
 
 const bus = connect();
+
+// Service helpers, so the plugin does not depend on luci.sys, whose exports
+// differ between LuCI releases. Names and actions are fixed strings.
+function init_enabled(name) {
+	return length(glob(`/etc/rc.d/S[0-9][0-9]${name}`)) > 0;
+}
+
+function init_action(name, action) {
+	if (stat(`/etc/init.d/${name}`)?.type != 'file')
+		return false;
+
+	return system(`env -i /etc/init.d/${name} ${action} >/dev/null`);
+}
+
+function running(name) {
+	const instances = bus.call('service', 'list', { name })?.[name]?.instances || {};
+	for (let id in instances)
+		if (instances[id].running)
+			return true;
+
+	return false;
+}
 
 function configured() {
 	const value = cursor().get('iprint', 'main', 'enabled');
@@ -61,7 +82,8 @@ return {
 					enabled: configured(),
 					boot: init_enabled('iprint'),
 					printer: !!printer?.running,
-					discovery: !!instances?.discovery?.running,
+					discovery: !!instances?.discovery?.running && !!instances?.discovery_host?.running,
+					avahi: running('avahi-daemon'),
 					address: printer?.running && host >= 0 ? args[host + 1] : null
 				};
 			}

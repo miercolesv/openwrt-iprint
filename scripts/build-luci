@@ -3,6 +3,7 @@
 set -euo pipefail
 umask 022
 repo=$(cd "$(dirname "$0")/.." && pwd)
+version=$(cat "$repo/VERSION")
 build=${BUILD_DIR:-"$repo/build"}
 sdk=$(cd "${SDK:?Set SDK to an extracted OpenWrt 25.12 SDK}" && pwd)
 export STAGING_DIR_HOST="$sdk/staging_dir/host"
@@ -12,9 +13,9 @@ root=$(mktemp -d "$build/luci.XXXXXX")
 trap 'rm -rf "$root"' EXIT
 chmod 0755 "$root"
 (cd "$repo/luci" && find . -type f -exec install -Dm644 '{}' "$root/{}" \;)
-result="$build/luci-app-iprint-0.1.0-r1.noarch.apk"
+result="$build/luci-app-iprint-$version.noarch.apk"
 "$STAGING_DIR_HOST/bin/fakeroot" "$STAGING_DIR_HOST/bin/apk" mkpkg \
-    --info name:luci-app-iprint --info version:0.1.0-r1 --info arch:noarch \
+    --info name:luci-app-iprint --info "version:$version" --info arch:noarch \
     --info 'description:LuCI setup and management for the IPP printer bridge' \
     --info license:GPL-2.0-or-later --info 'depends:iprint luci-base' \
     --script "post-install:$repo/files/luci-refresh" \
