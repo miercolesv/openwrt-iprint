@@ -58,7 +58,8 @@ function renderStatus(state, act, busy) {
 	return E('div', {}, [
 		E('table', { class: 'table' }, [
 			statusRow(_('IPP server'), state.printer ? _('Running') : _('Stopped')),
-			statusRow(_('Discovery publisher'), state.discovery ? _('Running') : _('Stopped')),
+			statusRow(_('Discovery publisher'), !state.discovery ? _('Stopped')
+				: state.avahi ? _('Running') : _('Waiting for the Avahi daemon')),
 			statusRow(_('Start at boot'), state.boot ? _('Enabled') : _('Disabled')),
 			statusRow(_('IPP address'), E('code', {}, [endpoint]))
 		]),

@@ -1,0 +1,164 @@
+# Builds and tests every pull request and push to main. On main, a VERSION
+# without a release yet gets a GitHub release and, when the secrets below are
+# set, a signed package feed on Cloudflare Pages. Running the workflow by hand
+# on main publishes the feed again, for example after adding the secrets.
+#
+# Repository secrets (all optional; without them the feed steps are skipped):
+#   APK_SIGN_KEY           EC P-256 private key (PEM) that signs the feed
+#   CF_PAGES_PROJECT       Cloudflare Pages project name (feed at https://<name>.pages.dev)
+#   CLOUDFLARE_API_TOKEN   token with "Cloudflare Pages: Edit" on the account
+#   CLOUDFLARE_ACCOUNT_ID  Cloudflare account ID
+name: build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  SDK_NAME: openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64
+  SDK_SHA256: 1c04ac47bdfc361d6aab299eb520d570e368013dedcb8d29cf39dc7168ae642e
+  SDK_URL: https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      FEED_URL: ${{ secrets.CF_PAGES_PROJECT != '' && format('https://{0}.pages.dev', secrets.CF_PAGES_PROJECT) || '' }}
+      FEED_KEY_SET: ${{ secrets.APK_SIGN_KEY != '' }}
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint
+        run: |
+          for f in files/iprint.init files/post-install files/pre-deinstall files/luci-refresh scripts/install.sh.in; do
+            sh -n "$f"
+          done
+          for f in scripts/build scripts/build-luci scripts/build-feed tests/packages.sh; do bash -n "$f"; done
+          python3 -m py_compile tests/smoke.py tools/*.py
+          for f in $(git ls-files '*.json'); do python3 -m json.tool "$f" > /dev/null; done
+          node -e "new Function('view','form','poll','rpc','uci','ui','L','E','_',
+            require('fs').readFileSync('luci/www/luci-static/resources/view/iprint.js', 'utf8'))"
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q cups-ipp-utils qemu-user zstd
+
+      - name: Cache SDK
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: sdk-archive
+          key: sdk-${{ env.SDK_SHA256 }}
+
+      - name: Download SDK
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p sdk-archive
+          curl --fail --location --retry 3 -o "sdk-archive/$SDK_NAME.tar.zst" "$SDK_URL/$SDK_NAME.tar.zst"
+
+      - name: Unpack SDK
+        run: |
+          echo "$SDK_SHA256  sdk-archive/$SDK_NAME.tar.zst" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/sdk"
+          tar --zstd -xf "sdk-archive/$SDK_NAME.tar.zst" -C "$RUNNER_TEMP/sdk"
+          echo "SDK=$RUNNER_TEMP/sdk/$SDK_NAME" >> "$GITHUB_ENV"
+
+      - name: Native build and smoke test
+        run: |
+          ./scripts/build native
+          python3 tests/smoke.py build/native
+
+      - name: Feed public key
+        if: env.FEED_KEY_SET == 'true'
+        env:
+          APK_SIGN_KEY: ${{ secrets.APK_SIGN_KEY }}
+        run: |
+          (umask 077; printf '%s\n' "$APK_SIGN_KEY" > "$RUNNER_TEMP/feed.key")
+          openssl pkey -in "$RUNNER_TEMP/feed.key" -pubout > "$RUNNER_TEMP/iprint-feed.pem"
+          rm -f "$RUNNER_TEMP/feed.key"
+          if [ -f keys/iprint-feed.pem ] && ! diff -q "$RUNNER_TEMP/iprint-feed.pem" keys/iprint-feed.pem; then
+            echo "APK_SIGN_KEY does not match keys/iprint-feed.pem" >&2
+            exit 1
+          fi
+          echo "FEED_PUBKEY=$RUNNER_TEMP/iprint-feed.pem" >> "$GITHUB_ENV"
+
+      - name: Build packages
+        run: |
+          ./scripts/build openwrt
+          ./scripts/build-luci
+
+      - name: Smoke test the ARM64 package
+        run: |
+          export STAGING_DIR_HOST="$SDK/staging_dir/host"
+          mkdir -p "$RUNNER_TEMP/arm"
+          "$STAGING_DIR_HOST/bin/apk" extract --allow-untrusted --destination "$RUNNER_TEMP/arm" \
+            "build/iprint-$(cat VERSION).aarch64_cortex-a53.apk"
+          python3 tests/smoke.py "$RUNNER_TEMP/arm" \
+            --emulator "qemu-aarch64 -L $SDK/staging_dir/toolchain-aarch64_cortex-a53_gcc-14.3.0_musl"
+
+      - name: Install and feed tests
+        run: tests/packages.sh
+
+      - name: Signed feed
+        if: env.FEED_KEY_SET == 'true'
+        env:
+          APK_SIGN_KEY: ${{ secrets.APK_SIGN_KEY }}
+        run: |
+          (umask 077; printf '%s\n' "$APK_SIGN_KEY" > "$RUNNER_TEMP/feed.key")
+          status=0
+          ./scripts/build-feed "$RUNNER_TEMP/feed.key" feed || status=$?
+          rm -f "$RUNNER_TEMP/feed.key"
+          exit $status
+
+      - name: Check for a new release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(cat VERSION)"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "$tag already exists; change VERSION to make a release"
+            echo "NEW_RELEASE=false" >> "$GITHUB_ENV"
+          else
+            echo "NEW_RELEASE=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Publish feed
+        if: >-
+          env.PUBLISH == 'true' && env.FEED_KEY_SET == 'true' && env.FEED_URL != '' &&
+          (env.NEW_RELEASE == 'true' || github.event_name == 'workflow_dispatch')
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy feed --project-name=${{ secrets.CF_PAGES_PROJECT }} --branch=main --commit-dirty=true
+
+      - name: Checksums
+        run: cd build && sha256sum *.apk > SHA256SUMS && cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            build/*.apk
+            build/SHA256SUMS
+
+      - name: Release
+        if: env.PUBLISH == 'true' && env.NEW_RELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(cat VERSION)"
+          if [ -n "$FEED_URL" ] && [ "$FEED_KEY_SET" = true ]; then
+            notes="Install or update on the router: wget -O - $FEED_URL/install.sh | sh"
+          else
+            notes="Install or update: download both .apk files and SHA256SUMS, then follow Install or Update in the README."
+          fi
+          gh release create "$tag" build/*.apk build/SHA256SUMS --target "$GITHUB_SHA" --title "$tag" --notes "$notes"

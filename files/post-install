@@ -1,0 +1,12 @@
+#!/bin/sh
+[ -z "$IPKG_INSTROOT" ] || exit 0
+# dbus-daemon looks up the user names in its policy files when it loads them.
+# If it was started before avahi-dbus-daemon created the avahi user, Avahi
+# cannot claim its bus name until the configuration is reloaded.
+pids=$(pidof dbus-daemon) || exit 0
+kill -HUP $pids
+if /etc/init.d/avahi-daemon enabled 2>/dev/null &&
+    ! avahi-browse -t -p _ipp._tcp >/dev/null 2>&1; then
+    /etc/init.d/avahi-daemon restart
+fi
+exit 0

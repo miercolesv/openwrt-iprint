@@ -3,6 +3,7 @@
 set -euo pipefail
 umask 022
 repo=$(cd "$(dirname "$0")/.." && pwd)
+version=$(cat "$repo/VERSION")
 build=${BUILD_DIR:-"$repo/build"}
 mkdir -p "$build"
 build=$(cd "$build" && pwd)
@@ -79,11 +80,23 @@ fi
 apk="$sdk/staging_dir/host/bin/apk"
 install -d "$dest/lib/apk/packages"
 printf '/etc/config/iprint\n' >"$dest/lib/apk/packages/iprint.conffiles"
-result="$build/iprint-0.1.0-r2.aarch64_cortex-a53.apk"
+# Package feed: the public key that signs it, and with FEED_URL the feed line,
+# so routers keep receiving updates after installing from the feed.
+pubkey=${FEED_PUBKEY:-"$repo/keys/iprint-feed.pem"}
+if [[ -f $pubkey ]]; then
+    install -Dm644 "$pubkey" "$dest/etc/apk/keys/iprint-feed.pem"
+fi
+if [[ -n ${FEED_URL:-} ]]; then
+    install -d "$dest/etc/apk/repositories.d"
+    printf '%s/packages.adb\n' "${FEED_URL%/}" >"$dest/etc/apk/repositories.d/iprint.list"
+fi
+result="$build/iprint-$version.aarch64_cortex-a53.apk"
 "$sdk/staging_dir/host/bin/fakeroot" "$apk" mkpkg --info name:iprint \
-    --info version:0.1.0-r2 --info arch:aarch64_cortex-a53 \
+    --info "version:$version" --info arch:aarch64_cortex-a53 \
     --info 'description:Driverless LAN printing for the Brother HL-1210W' \
     --info 'license:GPL-2.0-or-later AND Apache-2.0' \
     --info 'depends:libc libgcc1 libstdcpp6 avahi-dbus-daemon avahi-utils' \
+    --script "post-install:$repo/files/post-install" \
+    --script "post-upgrade:$repo/files/post-install" \
     --script "pre-deinstall:$repo/files/pre-deinstall" --files "$dest" --output "$result"
 sha256sum "$result"
