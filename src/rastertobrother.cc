@@ -17,7 +17,7 @@ namespace {
 // The printer places the first raster row and column 0.16811 in from the
 // sheet edges, the printable-area margin Brother uses for its monochrome
 // laser raster on every side: 101 dots at 600 dpi. Input raster covers the
-// entire sheet, so crop it to that area. hl1210w.conf advertises the same
+// entire sheet, so crop it to that area. printer.conf advertises the same
 // margins (4.27 mm).
 constexpr unsigned side = 101, top = 101, bottom = 101;
 constexpr unsigned char bayer[4][4] = {

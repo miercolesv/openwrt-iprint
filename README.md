@@ -1,8 +1,18 @@
-# OpenWrt IPP bridge for the Brother HL-1210W
+# OpenWrt IPP bridge for Brother monochrome laser printers
 
-The router exposes an IPP 2.0 printer at `ipp://ROUTER_LAN_IP:8631/ipp/print`. Phones render pages as Apple Raster (URF) or PWG Raster. The router converts the raster to the HL-1210W's Brother print language and sends it to the printer over Wi-Fi on TCP port 9100. The mobile targets are the iOS AirPrint menu and Android's Default Print Service.
+The router exposes an IPP 2.0 printer at `ipp://ROUTER_LAN_IP:8631/ipp/print`. Phones render pages as Apple Raster (URF) or PWG Raster. The router converts the raster to the Brother print language of the [supported printers](#supported-printers) and sends it to the printer over the network on TCP port 9100, or to a printer on the router's USB port. The mobile targets are the iOS AirPrint menu and Android's Default Print Service.
 
-The packages target **OpenWrt 25.12.6, mediatek/filogic, aarch64_cortex-a53**, including the Cudy WR3000H v1. The printer needs a stable IPv4 address, for example a DHCP reservation. The router and the phones should share a trusted LAN with multicast enabled. The service accepts unauthenticated, unencrypted IPP on the selected network's IPv4 address. Avahi publishes on the interfaces enabled in its own configuration. Scope Avahi to the LAN if it also serves other networks. Phones find the printer on the host name `iprint-XXXXXXXX.local`, which resolves only to the router's IPv4 address on that network, the address the service listens on.
+The packages target **OpenWrt 25.12.6, mediatek/filogic, aarch64_cortex-a53**, including the Cudy WR3000H v1. A network printer needs a stable IPv4 address, for example a DHCP reservation. The router and the phones should share a trusted LAN with multicast enabled. The service accepts unauthenticated, unencrypted IPP on the selected network's IPv4 address. Avahi publishes on the interfaces enabled in its own configuration. Scope Avahi to the LAN if it also serves other networks. Phones find the printer on the host name `iprint-XXXXXXXX.local`, which resolves only to the router's IPv4 address on that network, the address the service listens on.
+
+## Supported printers
+
+The bridge supports the Brother models that the Brother iPrint&Scan app lists, that the brlaser driver supports, and that do not report AirPrint (Apple Raster) support. A printer with AirPrint can print from phones without the bridge. Regional variants are listed in parentheses. All of them use the same print language and margins.
+
+Network (Wi-Fi or Ethernet): DCP-1610W (DCP-1610WE, DCP-1610WR, DCP-1610WVB), DCP-7055W (DCP-7055WR), DCP-7065DN (DCP-7065DNR), DCP-7070DW (DCP-7070DWR), DCP-8065DN, DCP-L2520DW (DCP-L2520DWR), DCP-L2540DW, HL-1210W (HL-1210WE, HL-1210WR, HL-1210WVB), HL-2250DN (HL-2250DNR), HL-2270DW, HL-2280DW, HL-5250DN, HL-5350DN, HL-5370DW (HL-5370DWT), MFC-1910W (MFC-1910WE), MFC-7360N (MFC-7360NR), MFC-7365DN, MFC-7460DN, MFC-7860DW (MFC-7860DWR), MFC-8860DN.
+
+USB only, connected to the router's USB port: DCP-1510 (DCP-1510E, DCP-1510R), DCP-7080 (DCP-7080D), DCP-B7500D, DCP-L2500D, DCP-L2510D, DCP-L2520D, HL-1110 (HL-1110E, HL-1110R), HL-1200, HL-2260 (HL-2260D), HL-L2300D, HL-L2310D, HL-L2320D, HL-L2335D, HL-L5000D, MFC-1810 (MFC-1810E, MFC-1810R), MFC-7240. Network models can also be connected by USB.
+
+The bridge prints one-sided at 600 dpi on A4 or US Letter, also on duplex models, and offers no scanning. `tools/brother_models.py` regenerates the list in `files/models`.
 
 ## Install
 
@@ -32,6 +42,13 @@ apk add --allow-untrusted /tmp/iprint-*.apk /tmp/luci-app-iprint-*.apk
 rm -f /tmp/iprint-*.apk /tmp/luci-app-iprint-*.apk
 ```
 
+For a printer on the router's USB port, also install the USB printer driver. The first printer appears as `/dev/usb/lp0`.
+
+```sh
+apk add kmod-usb-printer
+ls /dev/usb/
+```
+
 The publisher uses the D-Bus variant of Avahi. If the router already runs the conflicting no-D-Bus variant, review its existing services before switching. Installing the bridge reloads the D-Bus configuration so that Avahi can register even when D-Bus was installed in the same session. In a clean package database the resolver calculated 4.5 MiB installed including dependencies. A running router already has some of these packages.
 
 ### Update
@@ -50,18 +67,19 @@ The last command shows the installed versions. apk only replaces a package with 
 ## Set up the bridge in LuCI
 
 1. Sign in to LuCI and open **Services → Printer Bridge**. If LuCI was already open during installation, sign out and back in.
-2. Select **Enable printing**. Enter the printer’s Wi-Fi IPv4 address, choose the trusted LAN where clients will print, and set the name that phones should display.
+2. Select **Enable printing** and choose the **Printer model**. Under **Connection**, choose **Network** and enter the printer's IPv4 address, or **USB port of this router** and keep `/dev/usb/lp0` unless the router has several printers. Choose the trusted LAN where clients will print. The advertised name defaults to Brother and the model.
 3. Select **Save & Apply**, then **Enable and start at boot**. This starts the bridge and enables D-Bus, Avahi and the bridge at startup. For a single session, use **Start** instead.
-4. Under **Status**, check that **IPP server** and **Discovery publisher** both show **Running**. **Waiting for the Avahi daemon** means the publisher is ready but Avahi is not running; check the system log for `avahi-daemon`. Copy the displayed IPP address for clients configured manually.
+4. Under **Status**, check that **IPP server** and **Discovery publisher** both show **Running** and that **Printer** shows a green **Connected**. **Waiting for the Avahi daemon** means the publisher is ready but Avahi is not running; check the system log for `avahi-daemon`. Copy the displayed IPP address for clients configured manually.
 
-The page refreshes status every five seconds. **Stop** and **Restart** act on the bridge immediately. **Disable startup** changes the bridge’s boot setting. **View log** shows bridge messages from the most recent 250 system log entries. Existing UCI settings appear in the form on first use.
+**Printer** is green with **Connected** when the bridge can open the printer's TCP port 9100, or when the USB device exists, and with **Printing** while a job runs. It is red with **Not reachable** or **Not connected** otherwise, for example when the printer is off, and grey while the bridge is stopped. The page refreshes status every five seconds. **Stop** and **Restart** act on the bridge immediately. **Disable startup** changes the bridge’s boot setting. **View log** shows bridge messages from the most recent 250 system log entries. Existing UCI settings appear in the form on first use.
 
 <details>
 <summary>Command-line setup for headless installations</summary>
 
-Enter the **printer's** Wi-Fi IPv4 address below. For a network other than the default UCI network `lan`, set `iprint.main.interface` accordingly.
+Set the model as listed in `/usr/share/iprint/models` and enter the **printer's** IPv4 address below. For a network other than the default UCI network `lan`, set `iprint.main.interface` accordingly.
 
 ```sh
+uci set iprint.main.model='HL-1210W'
 printf 'Brother printer IPv4 address: '
 read -r printer_ip
 uci set iprint.main.printer_ip="$printer_ip"
@@ -75,16 +93,23 @@ uci commit iprint
 /etc/init.d/iprint restart
 ```
 
+For a printer on the router's USB port, set the connection instead of the address before `uci commit`:
+
+```sh
+uci set iprint.main.connection='usb'
+uci set iprint.main.device='/dev/usb/lp0'
+```
+
 </details>
 
 ## Print and check
 
-- On iOS, open a document, choose **Share → Print → Printer**, then select **Brother HL-1210W**.
-- On Android, enable **Default Print Service** in system printing settings, open a document in an app with a Print action, then select **Brother HL-1210W**.
+- On iOS, open a document, choose **Share → Print → Printer**, then select the printer, by default **Brother** and the model.
+- On Android, enable **Default Print Service** in system printing settings, open a document in an app with a Print action, then select the printer.
 - On a Linux client, query the router directly with `ipptool -tv ipp://ROUTER_LAN_IP:8631/ipp/print get-printer-attributes.test`. Test with a one-page document before sending a longer job.
-- If the IPP query succeeds but phones cannot find the printer, check Avahi, client isolation and multicast DNS (UDP 5353). If the printer appears but a job aborts, open **Services → Printer Bridge → View log** and check the printer IP and port. The print queue accepts Apple Raster and PWG Raster. A raw PDF submission needs a client that renders it first.
+- If the IPP query succeeds but phones cannot find the printer, check Avahi, client isolation and multicast DNS (UDP 5353). If the printer appears but a job aborts, check that **Printer** shows **Connected**, open **Services → Printer Bridge → View log**, and check the printer IP and port or the USB device. The print queue accepts Apple Raster and PWG Raster. A raw PDF submission needs a client that renders it first.
 
-The first version advertises monochrome, simplex, 600 dpi, one copy, A4 and US Letter, with a 4.27 mm unprintable margin on every side, the printable area Brother uses for its monochrome lasers. It accepts one job at a time and spools up to 24 MiB per document in volatile storage. “Completed” means the backend delivered the data over TCP. The service does not collect the printer's physical page or paper-jam status. There is no scanner service.
+The bridge advertises monochrome, simplex, 600 dpi, one copy, A4 and US Letter, with a 4.27 mm unprintable margin on every side, the printable area Brother uses for its monochrome lasers. It accepts one job at a time and spools up to 24 MiB per document in volatile storage. “Completed” means the backend delivered the data over TCP or to the USB device. The service does not collect the printer's physical page or paper-jam status. There is no scanner service.
 
 To remove the bridge, run `/etc/init.d/iprint stop` followed by `apk del luci-app-iprint iprint` if both packages are installed. Independently installed shared services can continue running.
 
@@ -109,7 +134,7 @@ The smoke test checks A4 and Letter media negotiation, sends matching test pages
 
 `tests/packages.sh` installs the built packages with their dependencies from the 25.12.6 release feeds into an empty root, and checks that a feed signed with a throwaway key resolves for a root that trusts the key and is refused by one that does not. It needs network access.
 
-The LuCI add-on was installed and tested in a browser against OpenWrt 25.12.6 running under full-system ARM64 emulation, including setup, live status, service controls, logs and read-only access. Physical printing, discovery from actual phones and service startup on a live WR3000H remain hardware tests.
+The LuCI add-on was installed and tested in a browser against OpenWrt 25.12.6 running under full-system ARM64 emulation, including setup, live status, service controls, logs and read-only access. Physical printing on each listed model, real USB printers, discovery from actual phones and service startup on a live WR3000H remain hardware tests; under emulation a TCP listener and a character device stood in for the printer.
 
 ## Publishing
 

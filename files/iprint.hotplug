@@ -1,0 +1,13 @@
+#!/bin/sh
+# Let the bridge's server (nobody:nogroup) write to a USB printer connected
+# after the service started.
+[ "$ACTION" = add ] || exit 0
+case "$DEVNAME" in
+usb/lp*) ;;
+*) exit 0 ;;
+esac
+. /lib/functions.sh
+config_load iprint
+config_get connection main connection network
+[ "$connection" = usb ] || exit 0
+chgrp nogroup "/dev/$DEVNAME" && chmod 0660 "/dev/$DEVNAME"

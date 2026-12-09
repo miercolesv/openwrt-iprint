@@ -4,7 +4,7 @@
 		"read": {
 			"uci": [ "iprint" ],
 			"ubus": {
-				"luci.iprint": [ "status", "log" ],
+				"luci.iprint": [ "status", "log", "models" ],
 				"network.interface": [ "dump" ]
 			}
 		},

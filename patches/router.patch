@@ -46,23 +46,19 @@
 -  if ((printer->ipv6 = create_listener(servername, printer->port, AF_INET6)) < 0)
 -  {
 -    perror("Unable to create IPv6 listener");
-+
-+ /*
-+  * Prepare values for the printer attributes...
-+  */
-+
-+  const char *instance = getenv("IPRINT_UUID");
-+  if (!instance || strlen(instance) != 36)
-     goto bad_printer;
+-    goto bad_printer;
 -  }
--
-- /*
--  * Prepare values for the printer attributes...
--  */
--
+ 
+  /*
+   * Prepare values for the printer attributes...
+   */
+ 
 -  snprintf(uuid_data, sizeof(uuid_data), "_IPPEVEPRINTER_:%s:%d:%s", printer->hostname, printer->port, printer->name);
 -  cupsHashData("sha2-256", (unsigned char *)uuid_data, strlen(uuid_data), sha256, sizeof(sha256));
 -  snprintf(uuid, sizeof(uuid), "urn:uuid:%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", sha256[0], sha256[1], sha256[3], sha256[4], sha256[5], sha256[6], (sha256[10] & 15) | 0x30, sha256[11], (sha256[15] & 0x3f) | 0x40, sha256[16], sha256[20], sha256[21], sha256[25], sha256[26], sha256[30], sha256[31]);
++  const char *instance = getenv("IPRINT_UUID");
++  if (!instance || strlen(instance) != 36)
++    goto bad_printer;
 +  snprintf(uuid, sizeof(uuid), "urn:uuid:%s", instance);
  
    if (Verbosity)
@@ -118,18 +114,38 @@
  	    case IPP_OP_VALIDATE_JOB :
  		ipp_validate_job(client);
  		break;
-@@ -6569,10 +6556,6 @@
- 
- 	    case IPP_OP_SEND_DOCUMENT :
+@@ -6571,10 +6558,6 @@
  		ipp_send_document(client);
--		break;
--
--	    case IPP_OP_SEND_URI :
--		ipp_send_uri(client);
  		break;
  
+-	    case IPP_OP_SEND_URI :
+-		ipp_send_uri(client);
+-		break;
+-
  	    case IPP_OP_CANCEL_JOB :
-@@ -6878,8 +6861,10 @@
+ 		ipp_cancel_job(client);
+ 		break;
+@@ -6821,17 +6804,9 @@
+       {
+         struct stat	fileinfo;	/* See if this is a file or directory... */
+ 
+-        if (stat(resource, &fileinfo))
++        if (stat(resource, &fileinfo) || !S_ISCHR(fileinfo.st_mode))
+         {
+-          if (errno == ENOENT)
+-          {
+-            if ((mystdout = open(resource, O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0666)) >= 0)
+-	      fprintf(stderr, "[Job %d] Saving print command output to \"%s\".\n", job->id, resource);
+-	    else
+-	      fprintf(stderr, "[Job %d] Unable to create \"%s\": %s\n", job->id, resource, strerror(errno));
+-          }
+-          else
+-            fprintf(stderr, "[Job %d] Unable to access \"%s\": %s\n", job->id, resource, strerror(errno));
++          fprintf(stderr, "[Job %d] Printer device \"%s\" is not connected.\n", job->id, resource);
+         }
+         else if (S_ISDIR(fileinfo.st_mode))
+         {
+@@ -6878,8 +6853,10 @@
  
      if (mystdout < 0)
      {
@@ -142,7 +158,7 @@
      }
  
      if (pipe(mypipe))
-@@ -7080,6 +7065,8 @@
+@@ -7080,6 +7057,8 @@
  
    error:
  
@@ -151,7 +167,7 @@
    job->completed           = time(NULL);
    job->printer->state      = IPP_PSTATE_IDLE;
    job->printer->active_job = NULL;
-@@ -8882,7 +8869,7 @@
+@@ -8882,7 +8861,7 @@
                y_min = ippGetRange(y_dim, 0, &y_max);
              }
  

@@ -41,8 +41,9 @@ newroot "$tmp/install" "$repo/tests/keys/openwrt-25.12.pem"
 "$apk" --root "$tmp/install" --no-cache --allow-untrusted --no-scripts add \
     "$build/iprint-$version.aarch64_cortex-a53.apk" "$build/luci-app-iprint-$version.noarch.apk" >"$tmp/install.log" ||
     { cat "$tmp/install.log"; exit 1; }
-for f in usr/libexec/iprint/iprint-server usr/libexec/iprint/hl1210w usr/libexec/iprint/iprint-discovery \
-        etc/init.d/iprint etc/config/iprint usr/share/rpcd/ucode/luci.iprint usr/bin/avahi-publish; do
+for f in usr/libexec/iprint/iprint-server usr/libexec/iprint/rastertobrother usr/libexec/iprint/iprint-discovery \
+        etc/init.d/iprint etc/config/iprint usr/share/iprint/models usr/share/iprint/printer.conf \
+        etc/hotplug.d/usbmisc/20-iprint usr/share/rpcd/ucode/luci.iprint usr/bin/avahi-publish; do
     [[ -e $tmp/install/$f || -L $tmp/install/$f ]] || { echo "FAIL: /$f missing after install" >&2; exit 1; }
 done
 [[ $(readlink "$tmp/install/usr/libexec/iprint/iprint-discovery") == /usr/bin/avahi-publish ]]
