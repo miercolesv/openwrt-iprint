@@ -20,6 +20,9 @@ feeds=(
     "$release/packages/aarch64_cortex-a53/packages/packages.adb"
 )
 tmp=$(mktemp -d)
+# apk creates a root as an unprivileged user only in user mode.
+usermode=()
+[[ $(id -u) == 0 ]] || usermode=(--usermode)
 trap 'rm -rf "$tmp"' EXIT
 
 newroot() { # newroot DIR KEY...: empty root that trusts the given public keys
@@ -29,7 +32,8 @@ newroot() { # newroot DIR KEY...: empty root that trusts the given public keys
     printf 'aarch64_cortex-a53\n' >"$root/etc/apk/arch"
     cp "$@" "$root/etc/apk/keys/"
     printf '%s\n' "${feeds[@]}" >"$root/etc/apk/repositories"
-    "$apk" --root "$root" --initdb --no-cache add >/dev/null 2>&1
+    "$apk" --root "$root" --initdb "${usermode[@]}" --no-cache add >"$root.log" 2>&1 ||
+        { cat "$root.log"; echo "FAIL: could not create $root" >&2; exit 1; }
 }
 
 # 1. Install the package files and their dependencies (no scripts run).
