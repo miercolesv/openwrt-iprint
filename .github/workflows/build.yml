@@ -36,7 +36,7 @@ jobs:
 
       - name: Lint
         run: |
-          for f in files/iprint.init files/post-install files/pre-deinstall files/luci-refresh scripts/install.sh.in; do
+          for f in files/iprint.init files/iprint.hotplug files/post-install files/pre-deinstall files/luci-refresh scripts/install.sh.in; do
             sh -n "$f"
           done
           for f in scripts/build scripts/build-luci scripts/build-feed tests/packages.sh; do bash -n "$f"; done

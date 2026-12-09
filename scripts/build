@@ -62,9 +62,11 @@ install -m755 tools/ippeveprinter-static "$bin/iprint-server"
 # contain "iprint" so the LuCI log view can select them.
 ln -s /usr/bin/avahi-publish "$bin/iprint-discovery"
 "$CXX" -std=c++11 -Os -fPIC -ffunction-sections -fdata-sections -ffile-prefix-map="$tmp/"= -Wl,--gc-sections \
-    -I. -I"$tmp/br/src" "$repo/src/hl1210w.cc" "$tmp/br/src/job.cc" "$tmp/br/src/line.cc" \
-    cups/libcups.a -lpthread -lm -o "$bin/hl1210w"
-install -Dm644 "$repo/files/hl1210w.conf" "$dest/usr/share/iprint/hl1210w.conf"
+    -I. -I"$tmp/br/src" "$repo/src/rastertobrother.cc" "$tmp/br/src/job.cc" "$tmp/br/src/line.cc" \
+    cups/libcups.a -lpthread -lm -o "$bin/rastertobrother"
+install -Dm644 "$repo/files/printer.conf" "$dest/usr/share/iprint/printer.conf"
+install -Dm644 "$repo/files/models" "$dest/usr/share/iprint/models"
+install -Dm644 "$repo/files/iprint.hotplug" "$dest/etc/hotplug.d/usbmisc/20-iprint"
 install -Dm644 "$repo/files/iprint.config" "$dest/etc/config/iprint"
 install -Dm755 "$repo/files/iprint.init" "$dest/etc/init.d/iprint"
 install -Dm644 LICENSE "$dest/usr/share/licenses/iprint/CUPS"
@@ -76,7 +78,7 @@ if [[ $mode == native ]]; then
     "$CXX" -std=c++11 -O2 "$tmp/br/src/brdecode.cc" -o "$build/brdecode"
     exit
 fi
-"$STRIP" "$bin/iprint-server" "$bin/hl1210w"
+"$STRIP" "$bin/iprint-server" "$bin/rastertobrother"
 apk="$sdk/staging_dir/host/bin/apk"
 install -d "$dest/lib/apk/packages"
 printf '/etc/config/iprint\n' >"$dest/lib/apk/packages/iprint.conffiles"
@@ -93,7 +95,7 @@ fi
 result="$build/iprint-$version.aarch64_cortex-a53.apk"
 "$sdk/staging_dir/host/bin/fakeroot" "$apk" mkpkg --info name:iprint \
     --info "version:$version" --info arch:aarch64_cortex-a53 \
-    --info 'description:Driverless LAN printing for the Brother HL-1210W' \
+    --info 'description:Driverless LAN printing for Brother monochrome laser printers without AirPrint' \
     --info 'license:GPL-2.0-or-later AND Apache-2.0' \
     --info 'depends:libc libgcc1 libstdcpp6 avahi-dbus-daemon avahi-utils' \
     --script "post-install:$repo/files/post-install" \

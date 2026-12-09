@@ -28,8 +28,8 @@ root = os.path.abspath(args.root)
 binaries = f"{root}/usr/libexec/iprint"
 server = subprocess.Popen(
     [f"{binaries}/iprint-server", "-n", "127.0.0.1", "-p", str(port), "-r", "off", "--no-web-forms",
-     "-a", f"{root}/usr/share/iprint/hl1210w.conf", "-d", tempfile.mkdtemp(),
-     "-c", f"{binaries}/hl1210w", "-D", "socket://127.0.0.1:9", "Test"],
+     "-a", f"{root}/usr/share/iprint/printer.conf", "-d", tempfile.mkdtemp(),
+     "-c", f"{binaries}/rastertobrother", "-D", "socket://127.0.0.1:9", "Test"],
     env=dict(os.environ, IPRINT_UUID="46d79a20-3288-45df-af6c-edb6ad47e7fa"),
     stderr=subprocess.DEVNULL,
     # Start with the default SIGPIPE action, as procd does; Python itself ignores it.

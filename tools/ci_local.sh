@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$1"
 RUNNER_TEMP=$(mktemp -d)
 echo "== Lint"
-for f in files/iprint.init files/post-install files/pre-deinstall files/luci-refresh scripts/install.sh.in; do sh -n "$f"; done
+for f in files/iprint.init files/iprint.hotplug files/post-install files/pre-deinstall files/luci-refresh scripts/install.sh.in; do sh -n "$f"; done
 for f in scripts/build scripts/build-luci scripts/build-feed tests/packages.sh; do bash -n "$f"; done
 python3 -m py_compile tests/smoke.py tools/*.py
 for f in $(git ls-files '*.json'); do python3 -m json.tool "$f" >/dev/null; done

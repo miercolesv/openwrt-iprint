@@ -11,6 +11,9 @@ const getLog = rpc.declare({ object: 'luci.iprint', method: 'log', reject: true 
 const control = rpc.declare({
 	object: 'luci.iprint', method: 'control', params: ['action'], reject: true
 });
+const getModels = rpc.declare({
+	object: 'luci.iprint', method: 'models', expect: { models: [] }, reject: true
+});
 const getNetworks = rpc.declare({
 	object: 'network.interface', method: 'dump', expect: { interface: [] }, reject: true
 });
@@ -34,6 +37,21 @@ function statusRow(label, value) {
 		E('th', { class: 'th left', scope: 'row' }, [label]),
 		E('td', { class: 'td left' }, [value])
 	]);
+}
+
+const deviceStates = {
+	connected: [_('Connected'), '#2e7d32'],
+	printing: [_('Printing'), '#2e7d32'],
+	unreachable: [_('Not reachable'), '#c62828'],
+	disconnected: [_('Not connected'), '#c62828']
+};
+
+function deviceLabel(state) {
+	const [text, color] = deviceStates[state] || [_('Unknown'), '#757575'];
+	return E('span', {
+		class: 'iprint-device-' + (state || 'unknown'),
+		style: 'display:inline-block;padding:2px 10px;border-radius:10px;color:#fff;font-weight:bold;background:' + color
+	}, [text]);
 }
 
 async function showLog() {
@@ -60,6 +78,7 @@ function renderStatus(state, act, busy) {
 			statusRow(_('IPP server'), state.printer ? _('Running') : _('Stopped')),
 			statusRow(_('Discovery publisher'), !state.discovery ? _('Stopped')
 				: state.avahi ? _('Running') : _('Waiting for the Avahi daemon')),
+			statusRow(_('Printer'), deviceLabel(state.device)),
 			statusRow(_('Start at boot'), state.boot ? _('Enabled') : _('Disabled')),
 			statusRow(_('IPP address'), E('code', {}, [endpoint]))
 		]),
@@ -77,7 +96,7 @@ function renderStatus(state, act, busy) {
 
 return view.extend({
 	load() {
-		return Promise.all([uci.load('iprint'), getNetworks()]);
+		return Promise.all([uci.load('iprint'), getNetworks(), getModels()]);
 	},
 
 	async render(data) {
@@ -90,13 +109,41 @@ return view.extend({
 		option.cfgvalue = (sid) =>
 			['1', 'on', 'yes', 'true', 'enabled'].includes(uci.get('iprint', sid, 'enabled')) ? '1' : '0';
 
+		const kinds = new Map(data[2].map(entry => [entry.model, entry.connection]));
+		const model = (sid) => map.lookupOption('model', sid)?.[0]?.formvalue(sid) || 'HL-1210W';
+
+		option = section.option(form.ListValue, 'model', _('Printer model'),
+			_('Brother monochrome laser printers without AirPrint. A printer with AirPrint does not need the bridge.'));
+		option.default = 'HL-1210W';
+		option.rmempty = false;
+		Array.from(kinds.keys()).forEach(name => option.value(name));
+
+		option = section.option(form.ListValue, 'connection', _('Connection'));
+		option.value('network', _('Network (Wi-Fi or Ethernet)'));
+		option.value('usb', _('USB port of this router'));
+		option.default = 'network';
+		option.rmempty = false;
+		option.validate = (sid, value) =>
+			value != 'network' || kinds.get(model(sid)) != 'usb' ||
+			_('This model has no network interface. Connect it to the router with USB.');
+
 		option = section.option(form.Value, 'printer_ip', _('Printer IPv4 address'),
-			_('Use the Wi-Fi address of the Brother HL-1210W.'));
+			_('Use the address the printer has on your network, ideally fixed with a DHCP reservation.'));
 		option.placeholder = '192.168.1.50';
 		option.datatype = 'ip4addr("nomask")';
 		option.rmempty = false;
-		option.depends('enabled', '1');
+		option.depends({ enabled: '1', connection: 'network' });
 		option.retain = true;
+
+		option = section.option(form.Value, 'device', _('USB printer device'),
+			_('Needs the kmod-usb-printer package. The first printer is /dev/usb/lp0.'));
+		option.placeholder = '/dev/usb/lp0';
+		option.default = '/dev/usb/lp0';
+		option.rmempty = false;
+		option.depends({ enabled: '1', connection: 'usb' });
+		option.retain = true;
+		option.validate = (sid, value) =>
+			/^\/dev\/usb\/lp[0-9]{1,2}$/.test(value) || _('Enter a device such as /dev/usb/lp0.');
 
 		option = section.option(form.ListValue, 'interface', _('Listening network'),
 			_('Choose a trusted LAN. Clients on this network can print without a password.'));
@@ -107,10 +154,12 @@ return view.extend({
 		names.add(uci.get('iprint', 'main', 'interface') || 'lan');
 		Array.from(names).sort().forEach(name => option.value(name));
 
-		option = section.option(form.Value, 'name', _('Advertised printer name'));
-		option.default = 'Brother HL-1210W';
-		option.rmempty = false;
+		option = section.option(form.Value, 'name', _('Advertised printer name'),
+			_('Leave empty to use Brother and the model, for example Brother HL-1210W.'));
+		option.placeholder = 'Brother HL-1210W';
 		option.validate = (sid, value) => {
+			if (value == '')
+				return true;
 			if (!value.trim() || /^-|[\x00-\x1f\x7f]/.test(value))
 				return _('Enter a printer name without a leading dash or control characters.');
 			return new TextEncoder().encode(value).length <= 63 || _('Use at most 63 bytes for the discovery name.');

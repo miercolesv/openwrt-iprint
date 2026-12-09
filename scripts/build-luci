@@ -17,7 +17,7 @@ result="$build/luci-app-iprint-$version.noarch.apk"
 "$STAGING_DIR_HOST/bin/fakeroot" "$STAGING_DIR_HOST/bin/apk" mkpkg \
     --info name:luci-app-iprint --info "version:$version" --info arch:noarch \
     --info 'description:LuCI setup and management for the IPP printer bridge' \
-    --info license:GPL-2.0-or-later --info 'depends:iprint luci-base' \
+    --info license:GPL-2.0-or-later --info 'depends:iprint luci-base ucode-mod-socket' \
     --script "post-install:$repo/files/luci-refresh" \
     --script "post-upgrade:$repo/files/luci-refresh" \
     --script "post-deinstall:$repo/files/luci-refresh" \

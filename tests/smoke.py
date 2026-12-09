@@ -48,6 +48,13 @@ EXPECT job-id""", "submit", ["-d", f"filetype={mimes[kind]}", "-f", fixtures / (
 
 
 def state(job, expected):
+    try:
+        wait_state(job, expected)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        raise AssertionError(f"Job {job} did not reach job-state {expected}") from None
+
+
+def wait_state(job, expected):
     check(f"""OPERATION Get-Job-Attributes
 {common}
 ATTR integer job-id {job}
@@ -128,15 +135,41 @@ def placement(data, m):
         f"Square printed at {box}, expected {expected}"
 
 
-mimes = {"urf": "image/urf", "pwg": "image/pwg-raster"}
-with tempfile.TemporaryDirectory() as location, socket.create_server(("127.0.0.1", 0)) as sink:
-    tmp = Path(location)
-    sink.settimeout(8)
+def start_server(device_uri):
+    """Start the IPP server on a free port, sending print data to device_uri."""
+    global port, uri
     with socket.socket() as port_finder:
         port_finder.bind(("127.0.0.1", 0))
         port = port_finder.getsockname()[1]
     uri = f"ipp://127.0.0.1:{port}/ipp/print"
-    renderer = binaries / "hl1210w"
+    server = subprocess.Popen([*emulator, binaries / "iprint-server", "-n", "127.0.0.1", "-p", str(port),
+                               "-r", "off", "--no-web-forms", "-a", conf, "-d", spool, "-c", renderer,
+                               "-D", device_uri, "Test HL-1210W"],
+                              env=dict(os.environ, IPRINT_UUID="46d79a20-3288-45df-af6c-edb6ad47e7fa"))
+    for i in range(100):
+        if server.poll() is not None:
+            raise RuntimeError("Server exited during startup")
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=.1):
+                return server
+        except OSError:
+            time.sleep(.05)
+    raise RuntimeError("Server did not start")
+
+
+def stop_server(server):
+    server.terminate()
+    server.wait(timeout=5)
+
+
+mimes = {"urf": "image/urf", "pwg": "image/pwg-raster"}
+with tempfile.TemporaryDirectory() as location, socket.create_server(("127.0.0.1", 0)) as sink:
+    tmp = Path(location)
+    sink.settimeout(8)
+    # The init script fills in the configured model the same way.
+    conf = tmp / "printer.conf"
+    conf.write_text((root / "usr/share/iprint/printer.conf").read_text().replace("@MODEL@", "HL-1210W"))
+    renderer = binaries / "rastertobrother"
     if emulator:
         wrapper = tmp / "render"
         wrapper.write_text("#!/bin/sh\nexec " + shlex.join([*emulator, str(renderer)]) + ' "$@"\n')
@@ -144,20 +177,13 @@ with tempfile.TemporaryDirectory() as location, socket.create_server(("127.0.0.1
         renderer = wrapper
     spool = tmp / "spool"
     spool.mkdir()
-    proc = subprocess.Popen([*emulator, binaries / "iprint-server", "-n", "127.0.0.1", "-p", str(port),
-                             "-r", "off", "--no-web-forms", "-a", root / "usr/share/iprint/hl1210w.conf",
-                             "-d", spool, "-c", renderer, "-D", f"socket://127.0.0.1:{sink.getsockname()[1]}",
-                             "Test HL-1210W"],
-                            env=dict(os.environ, IPRINT_UUID="46d79a20-3288-45df-af6c-edb6ad47e7fa"))
+    proc = start_server(f"socket://127.0.0.1:{sink.getsockname()[1]}")
     try:
-        for i in range(100):
-            if proc.poll() is not None:
-                raise RuntimeError("Server exited during startup")
-            try:
-                with socket.create_connection(("127.0.0.1", port), timeout=.1):
-                    break
-            except OSError:
-                time.sleep(.05)
+        reply = check(f"""OPERATION Get-Printer-Attributes
+{common}
+ATTR keyword requested-attributes printer-make-and-model
+STATUS successful-ok""", "model")
+        assert "Brother HL-1210W (OpenWrt)" in reply, "Model not filled in"
         for width, height in [(21000, 29700), (21590, 27940)]:
             check(f"""OPERATION Validate-Job
 {common}
@@ -186,8 +212,18 @@ STATUS successful-ok""", "validate")
         sink.close()
         state(submit("pwg"), 8)  # aborted
         assert not list(spool.iterdir()), "Job files leaked"
+        stop_server(proc)
+
+        # USB printers: the device must be an existing character device.
+        proc = start_server("file:///dev/null")
+        state(submit("pwg"), 9)  # completed
+        stop_server(proc)
+        missing = tmp / "lp0"
+        proc = start_server(f"file://{missing}")
+        state(submit("pwg"), 8)  # aborted
+        assert not missing.exists(), "Created a file in place of a missing printer device"
+        assert not list(spool.iterdir()), "Job files leaked"
         print(f"PASS: URF/PWG ({len(pages[0])} identical bytes), media selection, margins and placement, "
-              "offline failure, spool cleanup")
+              "offline failure, spool cleanup, USB device handling")
     finally:
-        proc.terminate()
-        proc.wait(timeout=5)
+        stop_server(proc)

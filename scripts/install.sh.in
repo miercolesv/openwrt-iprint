@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install or update the Brother HL-1210W printer bridge from its signed feed:
+# Install or update the Brother printer bridge from its signed feed:
 #   wget -O - @FEED_URL@/install.sh | sh
 set -e
 FEED="@FEED_URL@"
