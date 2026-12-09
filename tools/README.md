@@ -13,6 +13,10 @@ None of these are packaged or needed on the router.
   LD_PRELOAD=/tmp/keep_sigpipe.so python3 tools/sigpipe_check.py build/native  # FAIL, signal 13
   ```
 
+## CI
+
+- `ci_local.sh CHECKOUT` runs the build workflow's lint, build and test steps in a checkout, without publishing. Set `SDK`; set `APK_SIGN_KEY` (key contents) and `FEED_URL` to also build the signed feed, as CI does with its secrets.
+
 ## Brother iPrint&Scan reference
 
 These read an unpacked Android APK (`unzip app.apk -d app`) with [androguard](https://pypi.org/project/androguard/) (`pip install androguard`):
