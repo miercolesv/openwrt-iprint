@@ -70,7 +70,9 @@ start_service() {
     chmod 0755 /var/run/iprint
     chmod 0700 /var/run/iprint/spool
     chown nobody:nogroup /var/run/iprint/spool || return 1
+    # procd runs init scripts with umask 077; the server runs as nobody.
     sed "s/@MODEL@/$model/" /usr/share/iprint/printer.conf >/var/run/iprint/printer.conf || return 1
+    chmod 644 /var/run/iprint/printer.conf || return 1
 
     procd_open_instance printer
     procd_set_param command /usr/libexec/iprint/stdout/iprint-server $vflag -n "$addr" -p 8631 -r off \

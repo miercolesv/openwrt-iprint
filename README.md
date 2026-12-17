@@ -108,6 +108,7 @@ uci set iprint.main.device='/dev/usb/lp0'
 - On Android, enable **Default Print Service** in system printing settings, open a document in an app with a Print action, then select the printer.
 - On a Linux client, query the router directly with `ipptool -tv ipp://ROUTER_LAN_IP:8631/ipp/print get-printer-attributes.test`. Test with a one-page document before sending a longer job.
 - If the IPP query succeeds but phones cannot find the printer, check Avahi, client isolation and multicast DNS (UDP 5353). If the printer appears but a job aborts, check that **Printer** shows **Connected**, open **Services → Printer Bridge → View log**, and check the printer IP and port or the USB device.
+- If the IPP server keeps restarting, run `logread -e iprint-server`. It refuses to start when it cannot read its printer attributes from `/var/run/iprint/printer.conf`, rather than answering clients with an empty printer.
 - If a client finds the printer but never sends a job (the log shows only `Get-Printer-Attributes` requests), set **Log detail** to **Full IPP requests and responses**, or run the commands below, try to print again, and read the log with `logread -e iprint-server`. Full detail fills the system log quickly; set it back to `0` afterwards. Level `1` logs connections and the renderer's job messages.
 
 ```sh

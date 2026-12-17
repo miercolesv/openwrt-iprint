@@ -179,6 +179,15 @@ with tempfile.TemporaryDirectory() as location, socket.create_server(("127.0.0.1
         renderer = wrapper
     spool = tmp / "spool"
     spool.mkdir()
+    # Without its attribute file the server would answer clients with an empty
+    # printer, so it must refuse to start.
+    (tmp / "empty.conf").write_text("")
+    for bad in (tmp / "missing.conf", tmp / "empty.conf"):
+        refused = subprocess.run([*emulator, binaries / "iprint-server", "-n", "127.0.0.1", "-p", "1",
+                                  "-a", bad, "-d", spool, "-D", "file:///dev/null", "Test"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30, text=True)
+        assert refused.returncode != 0, f"Server started with {bad.name}"
+        assert bad.name in refused.stderr, refused.stderr
     proc = start_server(f"socket://127.0.0.1:{sink.getsockname()[1]}")
     try:
         reply = check(f"""OPERATION Get-Printer-Attributes
@@ -186,6 +195,13 @@ with tempfile.TemporaryDirectory() as location, socket.create_server(("127.0.0.1
 ATTR keyword requested-attributes printer-make-and-model
 STATUS successful-ok""", "model")
         assert "Brother HL-1210W (OpenWrt)" in reply, "Model not filled in"
+        reply = check(f"""OPERATION Get-Printer-Attributes
+{common}
+ATTR keyword requested-attributes document-format-supported,media-supported,printer-resolution-supported
+STATUS successful-ok
+EXPECT document-format-supported WITH-VALUE image/pwg-raster
+EXPECT media-supported
+EXPECT printer-resolution-supported""", "capabilities")
         # Apple clients fetch printer-strings-uri before printing.
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/en.strings", timeout=5) as page:
             assert b'"media-type.stationery"' in page.read(), "Strings file not served"
