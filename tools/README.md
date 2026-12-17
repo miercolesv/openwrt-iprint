@@ -20,6 +20,11 @@ None of these are packaged or needed on the router.
 ## CI
 
 - `ci_local.sh CHECKOUT` runs the build workflow's lint, build and test steps in a checkout, without publishing. Set `SDK`; set `APK_SIGN_KEY` (key contents) and `FEED_URL` to also build the signed feed, as CI does with its secrets.
+- `local_setup.sh DIR` prepares a build without GitHub Actions: it downloads the SDK pinned in the workflow into DIR, checks its sha256, unpacks it (with `zstd`, or Python's `zstandard` module when `zstd` is missing) and prints the `SDK=` value. It also places the CUPS and brlaser archives in `build/`; when `codeload.github.com` is unreachable it makes them from a clone of the tag with `git archive`, which gives the same bytes, and `scripts/build` still checks their sha256.
+
+## Clients
+
+- `ppd_check.c` asks an IPP printer for its attributes and builds a driverless PPD from them the way CUPS does for `lpadmin -m everywhere`, then prints the PPD path or the reason CUPS would refuse the printer. Build instructions are at the top of the file. Run it against the router (`ppd_check ipp://ROUTER_LAN_IP:8631/ipp/print`) or a native build.
 
 ## Brother iPrint&Scan reference
 

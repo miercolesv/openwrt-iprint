@@ -9,6 +9,7 @@ import struct
 import subprocess
 import tempfile
 import time
+import urllib.request
 
 fixtures = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
@@ -37,13 +38,13 @@ ATTR naturalLanguage attributes-natural-language en
 ATTR uri printer-uri $uri"""
 
 
-def submit(kind):
+def submit(kind, path=None):
     reply = check(f"""OPERATION Print-Job
 {common}
 ATTR mimeMediaType document-format $filetype
 FILE $filename
 STATUS successful-ok
-EXPECT job-id""", "submit", ["-d", f"filetype={mimes[kind]}", "-f", fixtures / ("square." + kind)])
+EXPECT job-id""", "submit", ["-d", f"filetype={mimes[kind]}", "-f", path or fixtures / ("square." + kind)])
     return int(re.search(r"job-id \(integer\) = (\d+)", reply).group(1))
 
 
@@ -61,6 +62,33 @@ ATTR integer job-id {job}
 STATUS successful-ok
 EXPECT job-state WITH-VALUE {expected} REPEAT-NO-MATCH
 REPEAT-LIMIT 10""", "state")
+
+
+def make_pwg(path, width, height, box):
+    """Write a one-page 600 dpi sGray PWG raster, white with box (x0, y0, x1, y1) black."""
+    header = bytearray((fixtures / "square.pwg").read_bytes()[:1800])
+    struct.pack_into(">2I", header, 356, width * 72 // 600, height * 72 // 600)
+    struct.pack_into(">2I", header, 376, width, height)
+    struct.pack_into(">I", header, 396, width)
+
+    def runs(value, count):
+        out = bytearray()
+        while count:
+            n = min(count, 128)
+            out += bytes([n - 1, value])
+            count -= n
+        return out
+
+    x0, y0, x1, y1 = box
+    inked = runs(0xff, x0) + runs(0, x1 - x0 + 1) + b"\x80"
+    body = bytearray()
+    for first, last, line in [(0, y0 - 1, b"\x80"), (y0, y1, inked), (y1 + 1, height - 1, b"\x80")]:
+        count = last - first + 1
+        while count > 0:
+            n = min(count, 256)
+            body += bytes([n - 1]) + line
+            count -= n
+    path.write_bytes(bytes(header) + body)
 
 
 def pwg_ink(path):
@@ -144,6 +172,7 @@ def start_server(device_uri):
     uri = f"ipp://127.0.0.1:{port}/ipp/print"
     server = subprocess.Popen([*emulator, binaries / "iprint-server", "-n", "127.0.0.1", "-p", str(port),
                                "-r", "off", "--no-web-forms", "-a", conf, "-d", spool, "-c", renderer,
+                               "-S", root / "usr/share/iprint/en.strings",
                                "-D", device_uri, "Test HL-1210W"],
                               env=dict(os.environ, IPRINT_UUID="46d79a20-3288-45df-af6c-edb6ad47e7fa"))
     for i in range(100):
@@ -177,6 +206,15 @@ with tempfile.TemporaryDirectory() as location, socket.create_server(("127.0.0.1
         renderer = wrapper
     spool = tmp / "spool"
     spool.mkdir()
+    # Without its attribute file the server would answer clients with an empty
+    # printer, so it must refuse to start.
+    (tmp / "empty.conf").write_text("")
+    for bad in (tmp / "missing.conf", tmp / "empty.conf"):
+        refused = subprocess.run([*emulator, binaries / "iprint-server", "-n", "127.0.0.1", "-p", "1",
+                                  "-a", bad, "-d", spool, "-D", "file:///dev/null", "Test"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30, text=True)
+        assert refused.returncode != 0, f"Server started with {bad.name}"
+        assert bad.name in refused.stderr, refused.stderr
     proc = start_server(f"socket://127.0.0.1:{sink.getsockname()[1]}")
     try:
         reply = check(f"""OPERATION Get-Printer-Attributes
@@ -184,6 +222,16 @@ with tempfile.TemporaryDirectory() as location, socket.create_server(("127.0.0.1
 ATTR keyword requested-attributes printer-make-and-model
 STATUS successful-ok""", "model")
         assert "Brother HL-1210W (OpenWrt)" in reply, "Model not filled in"
+        reply = check(f"""OPERATION Get-Printer-Attributes
+{common}
+ATTR keyword requested-attributes document-format-supported,media-supported,printer-resolution-supported
+STATUS successful-ok
+EXPECT document-format-supported WITH-VALUE image/pwg-raster
+EXPECT media-supported
+EXPECT printer-resolution-supported""", "capabilities")
+        # Apple clients fetch printer-strings-uri before printing.
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/en.strings", timeout=5) as page:
+            assert b'"media-type.stationery"' in page.read(), "Strings file not served"
         for width, height in [(21000, 29700), (21590, 27940)]:
             check(f"""OPERATION Validate-Job
 {common}
@@ -209,6 +257,26 @@ STATUS successful-ok""", "validate")
             pages.append(data)
         assert pages[0] == pages[1], "Different printer bytes for identical source pages"
         placement(pages[0], margins())
+        # Android's print service rounds the page down a few dots (A4 as
+        # 4960x7012); it must still print on A4 at the same position.
+        android = tmp / "android.pwg"
+        make_pwg(android, 4960, 7012, (1000, 1500, 1999, 2499))
+        job = submit("pwg", android)
+        conn, _ = sink.accept()
+        with conn:
+            conn.settimeout(8)
+            data = b"".join(iter(lambda: conn.recv(65536), b""))
+        state(job, 9)  # completed
+        assert b"@PJL SET PAPER = A4" in data, "Short A4 page not printed as A4"
+        (tmp / "android.prn").write_bytes(data)
+        subprocess.run([args.brdecode, tmp / "android.prn", tmp / "android"], check=True,
+                       stderr=subprocess.DEVNULL)
+        width, height, box = pbm_ink(tmp / "android-1.pbm")
+        m = margins()
+        assert height == 7016 - m["top"] - m["bottom"], f"{height} rows printed for A4"
+        expected = (1000 - m["left"], 1500 - m["top"], 1999 - m["left"], 2499 - m["top"])
+        assert all(abs(a - b) <= 3 for a, b in zip(box, expected)), \
+            f"Square printed at {box}, expected {expected}"
         sink.close()
         state(submit("pwg"), 8)  # aborted
         assert not list(spool.iterdir()), "Job files leaked"
@@ -223,7 +291,7 @@ STATUS successful-ok""", "validate")
         state(submit("pwg"), 8)  # aborted
         assert not missing.exists(), "Created a file in place of a missing printer device"
         assert not list(spool.iterdir()), "Job files leaked"
-        print(f"PASS: URF/PWG ({len(pages[0])} identical bytes), media selection, margins and placement, "
+        print(f"PASS: URF/PWG ({len(pages[0])} identical bytes), media selection, margins and placement, short Android A4 page, "
               "offline failure, spool cleanup, USB device handling")
     finally:
         stop_server(proc)

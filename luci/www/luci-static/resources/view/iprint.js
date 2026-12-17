@@ -165,6 +165,13 @@ return view.extend({
 			return new TextEncoder().encode(value).length <= 63 || _('Use at most 63 bytes for the discovery name.');
 		};
 
+		option = section.option(form.ListValue, 'verbose', _('Log detail'),
+			_('Full detail logs every IPP request and response, which helps find out why a client does not send a job. It fills the system log quickly, so switch back to Normal afterwards.'));
+		option.value('0', _('Normal'));
+		option.value('1', _('Connections and job messages'));
+		option.value('2', _('Full IPP requests and responses'));
+		option.default = '0';
+
 		const panel = E('div', {}, [_('Loading status…')]);
 		let current, busy = false, revision = 0;
 		function draw() {

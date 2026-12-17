@@ -1,6 +1,27 @@
 --- a/tools/ippeveprinter.c
 +++ b/tools/ippeveprinter.c
-@@ -1430,9 +1430,7 @@
+@@ -700,7 +700,19 @@ main(int  argc,				/* I - Number of command-line args */
+     docformats = _cupsArrayNewStrings(ppm_color > 0 ? "image/jpeg,image/pwg-raster,image/urf": "image/pwg-raster,image/urf", ',');
+ 
+   if (attrfile)
+-    attrs = load_ippserver_attributes(servername, serverport, attrfile, docformats);
++  {
++    if (access(attrfile, R_OK))
++    {
++      fprintf(stderr, "ippeveprinter: Unable to read \"%s\": %s\n", attrfile, strerror(errno));
++      return (1);
++    }
++
++    if ((attrs = load_ippserver_attributes(servername, serverport, attrfile, docformats)) == NULL || !ippFindAttribute(attrs, "printer-make-and-model", IPP_TAG_TEXT))
++    {
++      fprintf(stderr, "ippeveprinter: No printer attributes loaded from \"%s\".\n", attrfile);
++      return (1);
++    }
++  }
+ #if !CUPS_LITE
+   else if (ppdfile)
+   {
+@@ -1430,9 +1442,7 @@ create_printer(
  #ifndef _WIN32
    char			path[1024];	/* Full path to command */
  #endif /* !_WIN32 */
@@ -11,7 +32,7 @@
  			*iconsptr;	/* Pointer into icons string */
    int			k_supported;	/* Maximum file size supported */
    int			num_formats;	/* Number of supported document formats */
-@@ -1463,11 +1461,9 @@
+@@ -1463,11 +1473,9 @@ create_printer(
    static const int	ops[] =		/* operations-supported values */
    {
      IPP_OP_PRINT_JOB,
@@ -23,7 +44,7 @@
      IPP_OP_CANCEL_JOB,
      IPP_OP_GET_JOB_ATTRIBUTES,
      IPP_OP_GET_JOBS,
-@@ -1575,15 +1571,6 @@
+@@ -1575,15 +1583,6 @@ create_printer(
      "separate-documents-uncollated-copies",
      "separate-documents-collated-copies"
    };
@@ -39,7 +60,7 @@
  #ifdef HAVE_TLS
    static const char * const uri_authentication_supported[] =
    {					/* uri-authentication-supported values */
-@@ -1772,19 +1759,15 @@
+@@ -1772,19 +1771,15 @@ create_printer(
      }
    }
  
@@ -63,7 +84,7 @@
  
    if (Verbosity)
    {
-@@ -1904,7 +1887,7 @@
+@@ -1904,7 +1899,7 @@ create_printer(
    ippAddBoolean(printer->attrs, IPP_TAG_PRINTER, "job-ids-supported", 1);
  
    /* job-k-octets-supported */
@@ -72,7 +93,7 @@
  
    /* job-priority-default */
    ippAddInteger(printer->attrs, IPP_TAG_PRINTER, IPP_TAG_INTEGER, "job-priority-default", 50);
-@@ -1976,7 +1959,6 @@
+@@ -1976,7 +1971,6 @@ create_printer(
    ippAddString(printer->attrs, IPP_TAG_PRINTER, IPP_TAG_URI, "printer-uuid", NULL, uuid);
  
    /* reference-uri-scheme-supported */
@@ -80,7 +101,7 @@
  
    /* uri-authentication-supported */
  #ifdef HAVE_TLS
-@@ -2393,6 +2375,7 @@
+@@ -2393,6 +2387,7 @@ finish_document_data(
  {
    char			filename[1024],	/* Filename buffer */
  			buffer[4096];	/* Copy buffer */
@@ -88,7 +109,7 @@
    ssize_t		bytes;		/* Bytes read */
    cups_array_t		*ra;		/* Attributes to send in response */
    _cups_thread_t        t;              /* Thread */
-@@ -2416,6 +2399,14 @@
+@@ -2416,6 +2411,14 @@ finish_document_data(
  
    while ((bytes = httpRead2(client->http, buffer, sizeof(buffer))) > 0)
    {
@@ -103,7 +124,7 @@
      if (write(job->fd, buffer, (size_t)bytes) < bytes)
      {
        int error = errno;		/* Write error */
-@@ -6555,10 +6546,6 @@
+@@ -6555,10 +6558,6 @@ process_ipp(ippeve_client_t *client)	/* I - Client */
  		ipp_print_job(client);
  		break;
  
@@ -114,7 +135,7 @@
  	    case IPP_OP_VALIDATE_JOB :
  		ipp_validate_job(client);
  		break;
-@@ -6571,10 +6558,6 @@
+@@ -6571,10 +6570,6 @@ process_ipp(ippeve_client_t *client)	/* I - Client */
  		ipp_send_document(client);
  		break;
  
@@ -125,7 +146,7 @@
  	    case IPP_OP_CANCEL_JOB :
  		ipp_cancel_job(client);
  		break;
-@@ -6821,17 +6804,9 @@
+@@ -6821,17 +6816,9 @@ process_job(ippeve_job_t *job)		/* I - Job */
        {
          struct stat	fileinfo;	/* See if this is a file or directory... */
  
@@ -145,7 +166,7 @@
          }
          else if (S_ISDIR(fileinfo.st_mode))
          {
-@@ -6878,8 +6853,10 @@
+@@ -6878,8 +6865,10 @@ process_job(ippeve_job_t *job)		/* I - Job */
  
      if (mystdout < 0)
      {
@@ -158,7 +179,7 @@
      }
  
      if (pipe(mypipe))
-@@ -7080,6 +7057,8 @@
+@@ -7080,6 +7069,8 @@ process_job(ippeve_job_t *job)		/* I - Job */
  
    error:
  
@@ -167,7 +188,7 @@
    job->completed           = time(NULL);
    job->printer->state      = IPP_PSTATE_IDLE;
    job->printer->active_job = NULL;
-@@ -8882,7 +8861,7 @@
+@@ -8882,7 +8873,7 @@ valid_job_attributes(
                y_min = ippGetRange(y_dim, 0, &y_max);
              }
  

@@ -61,11 +61,15 @@ install -m755 tools/ippeveprinter-static "$bin/iprint-server"
 # procd tags captured output with the command's file name; both names
 # contain "iprint" so the LuCI log view can select them.
 ln -s /usr/bin/avahi-publish "$bin/iprint-discovery"
+# Wrappers that log the programs' output at info level instead of error.
+install -Dm755 "$repo/files/stdout-wrapper" "$bin/stdout/iprint-server"
+ln -s iprint-server "$bin/stdout/iprint-discovery"
 "$CXX" -std=c++11 -Os -fPIC -ffunction-sections -fdata-sections -ffile-prefix-map="$tmp/"= -Wl,--gc-sections \
     -I. -I"$tmp/br/src" "$repo/src/rastertobrother.cc" "$tmp/br/src/job.cc" "$tmp/br/src/line.cc" \
     cups/libcups.a -lpthread -lm -o "$bin/rastertobrother"
 install -Dm644 "$repo/files/printer.conf" "$dest/usr/share/iprint/printer.conf"
 install -Dm644 "$repo/files/models" "$dest/usr/share/iprint/models"
+install -Dm644 "$repo/files/en.strings" "$dest/usr/share/iprint/en.strings"
 install -Dm644 "$repo/files/iprint.hotplug" "$dest/etc/hotplug.d/usbmisc/20-iprint"
 install -Dm644 "$repo/files/iprint.config" "$dest/etc/config/iprint"
 install -Dm755 "$repo/files/iprint.init" "$dest/etc/init.d/iprint"

@@ -53,7 +53,7 @@ The publisher uses the D-Bus variant of Avahi. If the router already runs the co
 
 ### Update
 
-Download the newer release into a new empty directory and repeat the `sha256sum -c` and `scp` steps above. The dependencies are already installed, so on the router only install the new packages, remove the copies and restart the bridge, which keeps running the old version until then:
+Download the newer release into a new empty directory and repeat the `sha256sum -c` and `scp` steps above. The dependencies are already installed, so on the router only install the new packages and remove the copies. Upgrading restarts a running bridge with the new version; when the installed version is older than 0.3.2, its upgrade script does not, so also run the restart line:
 
 ```sh
 apk add --allow-untrusted /tmp/iprint-*.apk /tmp/luci-app-iprint-*.apk
@@ -107,7 +107,15 @@ uci set iprint.main.device='/dev/usb/lp0'
 - On iOS, open a document, choose **Share → Print → Printer**, then select the printer, by default **Brother** and the model.
 - On Android, enable **Default Print Service** in system printing settings, open a document in an app with a Print action, then select the printer.
 - On a Linux client, query the router directly with `ipptool -tv ipp://ROUTER_LAN_IP:8631/ipp/print get-printer-attributes.test`. Test with a one-page document before sending a longer job.
-- If the IPP query succeeds but phones cannot find the printer, check Avahi, client isolation and multicast DNS (UDP 5353). If the printer appears but a job aborts, check that **Printer** shows **Connected**, open **Services → Printer Bridge → View log**, and check the printer IP and port or the USB device. The print queue accepts Apple Raster and PWG Raster. A raw PDF submission needs a client that renders it first.
+- If the IPP query succeeds but phones cannot find the printer, check Avahi, client isolation and multicast DNS (UDP 5353). If the printer appears but a job aborts, check that **Printer** shows **Connected**, open **Services → Printer Bridge → View log**, and check the printer IP and port or the USB device.
+- If the IPP server keeps restarting, run `logread -e iprint-server`. It refuses to start when it cannot read its printer attributes from `/var/run/iprint/printer.conf`, rather than answering clients with an empty printer.
+- If a client finds the printer but never sends a job (the log shows only `Get-Printer-Attributes` requests), set **Log detail** to **Full IPP requests and responses**, or run the commands below, try to print again, and read the log with `logread -e iprint-server`. Full detail fills the system log quickly; set it back to `0` afterwards. Level `1` logs connections and the renderer's job messages.
+
+```sh
+uci set iprint.main.verbose='2'
+uci commit iprint
+/etc/init.d/iprint restart
+``` The print queue accepts Apple Raster and PWG Raster. A raw PDF submission needs a client that renders it first.
 
 The bridge advertises monochrome, simplex, 600 dpi, one copy, A4 and US Letter, with a 4.27 mm unprintable margin on every side, the printable area Brother uses for its monochrome lasers. It accepts one job at a time and spools up to 24 MiB per document in volatile storage. “Completed” means the backend delivered the data over TCP or to the USB device. The service does not collect the printer's physical page or paper-jam status. There is no scanner service.
 
@@ -123,7 +131,7 @@ export SDK=/absolute/path/to/openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_mus
 ./scripts/build-luci
 ```
 
-Both packages take their version from `VERSION`. The bridge build verifies the two upstream source archives, cross-compiles the server and renderer, and packages them using the SDK's apk tool. The server is installed as `iprint-server` and discovery runs as `iprint-discovery`, a link to `avahi-publish`, so their system log lines carry the bridge's name. The LuCI build packages the view, menu and RPC methods independently. Both APKs are written to `build/`. To exercise a native build on Linux, install Python 3 and `ipptool` (Debian package `cups-ipp-utils`) and run:
+Both packages take their version from `VERSION`. The bridge build verifies the two upstream source archives, cross-compiles the server and renderer, and packages them using the SDK's apk tool. The server is installed as `iprint-server` and discovery runs as `iprint-discovery`, a link to `avahi-publish`, so their system log lines carry the bridge's name. procd starts both through small wrappers in `/usr/libexec/iprint/stdout/` that send the programs' messages to standard output, so routine activity is logged as `daemon.info` rather than `daemon.err`. The server also serves `/usr/share/iprint/en.strings` as its `printer-strings-uri`, which Apple clients fetch before printing. The LuCI build packages the view, menu and RPC methods independently. Both APKs are written to `build/`. To exercise a native build on Linux, install Python 3 and `ipptool` (Debian package `cups-ipp-utils`) and run:
 
 ```sh
 ./scripts/build native
