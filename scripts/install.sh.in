@@ -27,5 +27,5 @@ if apk info -e luci-base >/dev/null 2>&1; then
 fi
 apk add $pkgs
 apk upgrade $pkgs
-echo "Done. Set up the bridge in LuCI under Services > Printer Bridge, or with uci (see the README)."
+echo "Done. Set up the bridge in LuCI under Services > Printer Bridge, or with uci (see docs/advanced.md in the repository)."
 echo "Updates from now on: apk update && apk upgrade"
