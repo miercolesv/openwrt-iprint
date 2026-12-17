@@ -1,8 +1,0 @@
-/* Served as printer-strings-uri; Apple clients request it before printing. */
-"media.iso_a4_210x297mm" = "A4";
-"media.na_letter_8.5x11in" = "US Letter";
-"media-source.auto" = "Automatic";
-"media-type.stationery" = "Plain Paper";
-"print-color-mode.monochrome" = "Black and White";
-"print-quality.4" = "Normal";
-"sides.one-sided" = "Off";

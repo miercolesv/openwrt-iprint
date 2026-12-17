@@ -1,6 +1,0 @@
-#!/bin/sh
-# procd logs a service's stderr as daemon.err and its stdout as daemon.info.
-# The IPP server and avahi-publish write every routine message to stderr, so
-# move it to stdout. procd tags lines with this file's name, which is also the
-# name of the program it starts.
-exec "/usr/libexec/iprint/${0##*/}" "$@" 2>&1
