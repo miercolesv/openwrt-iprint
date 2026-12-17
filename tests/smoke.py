@@ -9,6 +9,7 @@ import struct
 import subprocess
 import tempfile
 import time
+import urllib.request
 
 fixtures = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
@@ -144,6 +145,7 @@ def start_server(device_uri):
     uri = f"ipp://127.0.0.1:{port}/ipp/print"
     server = subprocess.Popen([*emulator, binaries / "iprint-server", "-n", "127.0.0.1", "-p", str(port),
                                "-r", "off", "--no-web-forms", "-a", conf, "-d", spool, "-c", renderer,
+                               "-S", root / "usr/share/iprint/en.strings",
                                "-D", device_uri, "Test HL-1210W"],
                               env=dict(os.environ, IPRINT_UUID="46d79a20-3288-45df-af6c-edb6ad47e7fa"))
     for i in range(100):
@@ -184,6 +186,9 @@ with tempfile.TemporaryDirectory() as location, socket.create_server(("127.0.0.1
 ATTR keyword requested-attributes printer-make-and-model
 STATUS successful-ok""", "model")
         assert "Brother HL-1210W (OpenWrt)" in reply, "Model not filled in"
+        # Apple clients fetch printer-strings-uri before printing.
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/en.strings", timeout=5) as page:
+            assert b'"media-type.stationery"' in page.read(), "Strings file not served"
         for width, height in [(21000, 29700), (21590, 27940)]:
             check(f"""OPERATION Validate-Job
 {common}
