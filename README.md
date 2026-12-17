@@ -1,8 +1,43 @@
 # OpenWrt IPP bridge for Brother monochrome laser printers
 
+[![OpenWrt](https://img.shields.io/badge/OpenWrt-25.12.6-blue)](https://openwrt.org/) [![Architecture](https://img.shields.io/badge/architecture-aarch64__cortex--a53-informational)](https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic/) [![License](https://img.shields.io/badge/license-GPL--2.0--or--later-green)](COPYING)
+
+**Print from iOS AirPrint and Android's Default Print Service to supported Brother monochrome laser printers that lack AirPrint, using an OpenWrt router as a bridge.** No Brother mobile app or proprietary Brother library is required.
+
+**[Download releases](https://github.com/miercolesv/openwrt-iprint/releases)** · **[Supported printers](#supported-printers)** · **[Installation](#install)** · **[Troubleshooting](#troubleshooting)** · **[Build and tests](#build-and-verification)**
+
 The router exposes an IPP 2.0 printer at `ipp://ROUTER_LAN_IP:8631/ipp/print`. Phones render pages as Apple Raster (URF) or PWG Raster. The router converts the raster to the Brother print language of the [supported printers](#supported-printers) and sends it to the printer over the network on TCP port 9100, or to a printer on the router's USB port. The mobile targets are the iOS AirPrint menu and Android's Default Print Service.
 
 The packages target **OpenWrt 25.12.6, mediatek/filogic, aarch64_cortex-a53**, including the Cudy WR3000H v1. A network printer needs a stable IPv4 address, for example a DHCP reservation. The router and the phones should share a trusted LAN with multicast enabled. The service accepts unauthenticated, unencrypted IPP on the selected network's IPv4 address. Avahi publishes on the interfaces enabled in its own configuration. Scope Avahi to the LAN if it also serves other networks. Phones find the printer on the host name `iprint-XXXXXXXX.local`, which resolves only to the router's IPv4 address on that network, the address the service listens on.
+
+## At a glance
+
+| | |
+| --- | --- |
+| Clients | iOS AirPrint, Android Default Print Service; IPP clients able to submit URF or PWG Raster |
+| Router | OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53` (for example Cudy WR3000H v1) |
+| Printer connection | Ethernet/Wi-Fi to TCP 9100, or USB connected to the router |
+| IPP endpoint | `ipp://ROUTER_LAN_IP:8631/ipp/print` |
+| Discovery | Avahi / mDNS on the trusted LAN |
+| Print capabilities | Monochrome, 600 dpi, single-sided, A4 or US Letter, one copy |
+| Not supported | Scanning, duplex output, direct PDF input, printer hardware-status reporting |
+
+```text
+iPhone / Android
+    | IPP (URF or PWG Raster) on the trusted LAN
+    v
+OpenWrt router :8631  -->  raster-to-Brother conversion
+                               |
+                         +-----+------+
+                         |            |
+                      TCP 9100     USB /dev/usb/lp0
+                         |            |
+                         +-----+------+
+                               v
+                      Brother laser printer
+```
+
+**Before installing:** confirm that your printer is in the list below, your router runs the matching OpenWrt release/architecture, and your phone can reach the router over a trusted LAN. The packages are not generic OpenWrt builds for other architectures or releases.
 
 ## Supported printers
 
@@ -16,7 +51,9 @@ The bridge prints one-sided at 600 dpi on A4 or US Letter, also on duplex models
 
 ## Install
 
-The packages are attached to each release on the repository's **Releases** page: `iprint-VERSION.aarch64_cortex-a53.apk`, `luci-app-iprint-VERSION.noarch.apk` and `SHA256SUMS`. The repository is private, so download them while signed in to GitHub, either from the latest release's **Assets** or with the GitHub CLI. Use an empty directory, so the commands below match only one version.
+**Fast path:** download the two release APKs, verify them against `SHA256SUMS`, copy them to the router, install their dependencies and packages, then configure the printer in **Services → Printer Bridge**. The steps below show each command.
+
+The packages are attached to each release on the repository's **Releases** page: `iprint-VERSION.aarch64_cortex-a53.apk`, `luci-app-iprint-VERSION.noarch.apk` and `SHA256SUMS`. The repository is public; download the files from the latest release's **Assets** or with the GitHub CLI. Use an empty directory, so the commands below match only one version.
 
 ```sh
 mkdir iprint-release && cd iprint-release
@@ -42,7 +79,7 @@ apk add --allow-untrusted /tmp/iprint-*.apk /tmp/luci-app-iprint-*.apk
 rm -f /tmp/iprint-*.apk /tmp/luci-app-iprint-*.apk
 ```
 
-For a printer on the router's USB port, also install the USB printer driver. The first printer appears as `/dev/usb/lp0`.
+For a printer on the router's USB port, also install the USB printer driver. The first printer usually appears as `/dev/usb/lp0`. Run the check after connecting and powering on the printer.
 
 ```sh
 apk add kmod-usb-printer
@@ -115,11 +152,46 @@ uci set iprint.main.device='/dev/usb/lp0'
 uci set iprint.main.verbose='2'
 uci commit iprint
 /etc/init.d/iprint restart
-``` The print queue accepts Apple Raster and PWG Raster. A raw PDF submission needs a client that renders it first.
+```
+
+Restore normal logging afterwards:
+
+```sh
+uci set iprint.main.verbose='0'
+uci commit iprint
+/etc/init.d/iprint restart
+```
+
+The print queue accepts Apple Raster and PWG Raster. A raw PDF submission needs a client that renders it first.
 
 The bridge advertises monochrome, simplex, 600 dpi, one copy, A4 and US Letter, with a 4.27 mm unprintable margin on every side, the printable area Brother uses for its monochrome lasers. It accepts one job at a time and spools up to 24 MiB per document in volatile storage. “Completed” means the backend delivered the data over TCP or to the USB device. The service does not collect the printer's physical page or paper-jam status. There is no scanner service.
 
 To remove the bridge, run `/etc/init.d/iprint stop` followed by `apk del luci-app-iprint iprint` if both packages are installed. Independently installed shared services can continue running.
+
+## Troubleshooting
+
+Start with **Services → Printer Bridge → Status** and **View log**, or inspect the service from SSH:
+
+```sh
+/etc/init.d/iprint status
+logread -e iprint
+logread -e avahi-daemon
+uci show iprint
+```
+
+| Symptom | What to check |
+| --- | --- |
+| No printer appears on the phone | The phone and router must share a LAN with multicast DNS (UDP 5353), without client/AP isolation. Check that Avahi is running and advertising on the intended LAN. |
+| IPP server is stopped | Enable printing, select a supported model, and verify that the selected UCI network has an IPv4 address. Review `logread -e iprint` for invalid model, IP or device settings. |
+| Printer is visible but unreachable | For network printing, check the printer IPv4 address and TCP port 9100; reserve its DHCP lease. For USB, check `ls -l /dev/usb/lp*` and that `kmod-usb-printer` is installed. |
+| Status says “Waiting for the Avahi daemon” | Confirm `dbus` and `avahi-daemon` are running and inspect `logread -e avahi-daemon`. The bridge requires the D-Bus variant of Avahi. |
+| Printer is discovered but no job starts | Query `ipp://ROUTER_LAN_IP:8631/ipp/print` with `ipptool`, then temporarily enable verbose level `2` as shown above to capture IPP negotiations. |
+| Client sends a job but it fails | Confirm the printer is powered on, the backend is reachable, and the media is A4 or Letter. View bridge logs for the abort reason. |
+| A PDF cannot be sent directly to the endpoint | This bridge accepts URF or PWG Raster, not raw PDF. Use an operating-system print dialog that rasterizes the document. |
+
+**Networking/security:** IPP on TCP 8631 is neither encrypted nor authenticated. Keep the listener and Avahi discovery on a trusted LAN; do not forward TCP 8631 or expose it to the internet. Avahi's interface scope is configured separately from the bridge's selected UCI network.
+
+**Data and limits:** The bridge spools one document at a time (up to 24 MiB) in volatile router storage. A completed transfer does not prove that the printer fed paper successfully.
 
 ## Build and verification
 
@@ -168,6 +240,18 @@ The installer trusts the feed's signing key, adds the feed, installs the bridge 
 5. Run the workflow from the **Actions** tab on `main` to publish the feed for the current version.
 
 The feed is served at `https://<project>.pages.dev/` with `packages.adb`, the packages, the public key and `install.sh`. Packages built with the secrets carry the public key and the feed line, so routers keep receiving updates. Anyone with the URL can download the packages.
+
+## Project layout
+
+| Path | Purpose |
+| --- | --- |
+| `files/` | UCI defaults, procd init service, printer capability attributes, model list and package hooks |
+| `luci/` | LuCI interface and RPC components |
+| `src/rastertobrother.cc` | Raster-to-Brother print-data conversion |
+| `patches/router.patch` | Router adaptations to CUPS' IPP server |
+| `scripts/` | Native/SDK builds, LuCI packaging and optional signed-feed publishing |
+| `tests/` | IPP smoke test, raster fixtures and package/feed verification |
+| `.github/workflows/build.yml` | CI build, checks and release automation |
 
 ## Components and licenses
 
