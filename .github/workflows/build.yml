@@ -25,6 +25,7 @@ jobs:
 
       - name: Lint
         run: |
+          bash tests/services.sh
           for f in files/iprint.init files/iprint.hotplug files/post-install files/pre-deinstall files/luci-refresh scripts/install.sh.in; do
             sh -n "$f"
           done
