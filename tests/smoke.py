@@ -38,13 +38,13 @@ ATTR naturalLanguage attributes-natural-language en
 ATTR uri printer-uri $uri"""
 
 
-def submit(kind):
+def submit(kind, path=None):
     reply = check(f"""OPERATION Print-Job
 {common}
 ATTR mimeMediaType document-format $filetype
 FILE $filename
 STATUS successful-ok
-EXPECT job-id""", "submit", ["-d", f"filetype={mimes[kind]}", "-f", fixtures / ("square." + kind)])
+EXPECT job-id""", "submit", ["-d", f"filetype={mimes[kind]}", "-f", path or fixtures / ("square." + kind)])
     return int(re.search(r"job-id \(integer\) = (\d+)", reply).group(1))
 
 
@@ -62,6 +62,33 @@ ATTR integer job-id {job}
 STATUS successful-ok
 EXPECT job-state WITH-VALUE {expected} REPEAT-NO-MATCH
 REPEAT-LIMIT 10""", "state")
+
+
+def make_pwg(path, width, height, box):
+    """Write a one-page 600 dpi sGray PWG raster, white with box (x0, y0, x1, y1) black."""
+    header = bytearray((fixtures / "square.pwg").read_bytes()[:1800])
+    struct.pack_into(">2I", header, 356, width * 72 // 600, height * 72 // 600)
+    struct.pack_into(">2I", header, 376, width, height)
+    struct.pack_into(">I", header, 396, width)
+
+    def runs(value, count):
+        out = bytearray()
+        while count:
+            n = min(count, 128)
+            out += bytes([n - 1, value])
+            count -= n
+        return out
+
+    x0, y0, x1, y1 = box
+    inked = runs(0xff, x0) + runs(0, x1 - x0 + 1) + b"\x80"
+    body = bytearray()
+    for first, last, line in [(0, y0 - 1, b"\x80"), (y0, y1, inked), (y1 + 1, height - 1, b"\x80")]:
+        count = last - first + 1
+        while count > 0:
+            n = min(count, 256)
+            body += bytes([n - 1]) + line
+            count -= n
+    path.write_bytes(bytes(header) + body)
 
 
 def pwg_ink(path):
@@ -230,6 +257,26 @@ STATUS successful-ok""", "validate")
             pages.append(data)
         assert pages[0] == pages[1], "Different printer bytes for identical source pages"
         placement(pages[0], margins())
+        # Android's print service rounds the page down a few dots (A4 as
+        # 4960x7012); it must still print on A4 at the same position.
+        android = tmp / "android.pwg"
+        make_pwg(android, 4960, 7012, (1000, 1500, 1999, 2499))
+        job = submit("pwg", android)
+        conn, _ = sink.accept()
+        with conn:
+            conn.settimeout(8)
+            data = b"".join(iter(lambda: conn.recv(65536), b""))
+        state(job, 9)  # completed
+        assert b"@PJL SET PAPER = A4" in data, "Short A4 page not printed as A4"
+        (tmp / "android.prn").write_bytes(data)
+        subprocess.run([args.brdecode, tmp / "android.prn", tmp / "android"], check=True,
+                       stderr=subprocess.DEVNULL)
+        width, height, box = pbm_ink(tmp / "android-1.pbm")
+        m = margins()
+        assert height == 7016 - m["top"] - m["bottom"], f"{height} rows printed for A4"
+        expected = (1000 - m["left"], 1500 - m["top"], 1999 - m["left"], 2499 - m["top"])
+        assert all(abs(a - b) <= 3 for a, b in zip(box, expected)), \
+            f"Square printed at {box}, expected {expected}"
         sink.close()
         state(submit("pwg"), 8)  # aborted
         assert not list(spool.iterdir()), "Job files leaked"
@@ -244,7 +291,7 @@ STATUS successful-ok""", "validate")
         state(submit("pwg"), 8)  # aborted
         assert not missing.exists(), "Created a file in place of a missing printer device"
         assert not list(spool.iterdir()), "Job files leaked"
-        print(f"PASS: URF/PWG ({len(pages[0])} identical bytes), media selection, margins and placement, "
+        print(f"PASS: URF/PWG ({len(pages[0])} identical bytes), media selection, margins and placement, short Android A4 page, "
               "offline failure, spool cleanup, USB device handling")
     finally:
         stop_server(proc)

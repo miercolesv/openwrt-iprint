@@ -53,7 +53,7 @@ The publisher uses the D-Bus variant of Avahi. If the router already runs the co
 
 ### Update
 
-Download the newer release into a new empty directory and repeat the `sha256sum -c` and `scp` steps above. The dependencies are already installed, so on the router only install the new packages, remove the copies and restart the bridge, which keeps running the old version until then:
+Download the newer release into a new empty directory and repeat the `sha256sum -c` and `scp` steps above. The dependencies are already installed, so on the router only install the new packages and remove the copies. Upgrading restarts a running bridge with the new version; when the installed version is older than 0.3.2, its upgrade script does not, so also run the restart line:
 
 ```sh
 apk add --allow-untrusted /tmp/iprint-*.apk /tmp/luci-app-iprint-*.apk
