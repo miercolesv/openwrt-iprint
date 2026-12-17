@@ -56,7 +56,7 @@ openssl pkey -in "$tmp/feed.key" -pubout >"$tmp/iprint-feed.pem"
 BUILD_DIR="$build" "$repo/scripts/build-feed" "$tmp/feed.key" "$tmp/feed" >/dev/null
 feeds+=("$tmp/feed/packages.adb")
 newroot "$tmp/trusted" "$repo/tests/keys/openwrt-25.12.pem" "$tmp/iprint-feed.pem"
-"$apk" --root "$tmp/trusted" --no-cache add --simulate luci-app-iprint >"$tmp/trusted.log" 2>&1 ||
+"$apk" --root "$tmp/trusted" --no-cache --no-scripts add luci-app-iprint >"$tmp/trusted.log" 2>&1 ||
     { cat "$tmp/trusted.log"; echo "FAIL: signed feed did not resolve" >&2; exit 1; }
 grep -q "Installing iprint ($version)" "$tmp/trusted.log" ||
     { cat "$tmp/trusted.log"; echo "FAIL: iprint $version not taken from the feed" >&2; exit 1; }

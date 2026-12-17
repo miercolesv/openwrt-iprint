@@ -20,12 +20,9 @@ echo "$FEED/packages.adb" >"$LIST"
 # Packages installed from files are pinned to them in /etc/apk/world.
 sed -i -e 's/^iprint><.*/iprint/' -e 's/^luci-app-iprint><.*/luci-app-iprint/' /etc/apk/world
 
-apk update || echo "(Some package feed could not be read; continuing.)"
-pkgs=iprint
+apk update
+set -- iprint
 if apk info -e luci-base >/dev/null 2>&1; then
-    pkgs="$pkgs luci-app-iprint"
+    set -- "$@" luci-app-iprint
 fi
-apk add $pkgs
-apk upgrade $pkgs
-echo "Done. Set up the bridge in LuCI under Services > Printer Bridge, or with uci (see the README)."
-echo "Updates from now on: apk update && apk upgrade"
+apk add --upgrade "$@"

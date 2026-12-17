@@ -6,23 +6,14 @@ Print from AirPrint or Android’s Default Print Service to a [supported Brother
 
 The packages target OpenWrt 25.12.6 on `mediatek/filogic` (`aarch64_cortex-a53`).
 
-**On your computer**, download both `.apk` files and `SHA256SUMS` from the [latest release](https://github.com/miercolesv/openwrt-iprint/releases/latest) into an empty folder. Run these commands there, replacing `192.168.1.1` with your router’s address.
+Run as root on the router, including when switching from a manual installation.
 
 ```sh
-router=192.168.1.1
-sha256sum -c SHA256SUMS &&
-scp -O iprint-*.apk luci-app-iprint-*.apk root@"$router":/tmp/ &&
-ssh root@"$router"
+wget -O - https://raw.githubusercontent.com/miercolesv/openwrt-iprint/feed/install.sh | sh
 ```
 
-**On the router**, install the bridge and LuCI app.
-
-```sh
-apk update &&
-apk add libstdcpp6 avahi-dbus-daemon avahi-utils &&
-apk add --allow-untrusted /tmp/iprint-*.apk /tmp/luci-app-iprint-*.apk &&
-rm -f /tmp/iprint-*.apk /tmp/luci-app-iprint-*.apk
-```
+The installer adds the signed repository and installs the LuCI app if LuCI is present.
+Update with `apk update && apk upgrade`.
 
 For USB printers, also run `apk add kmod-usb-printer`.
 
@@ -36,7 +27,3 @@ For USB printers, also run `apk add kmod-usb-printer`.
 When the printer shows **Connected**, open a document on your phone, tap **Print** and select the Brother printer.
 
 Use a trusted LAN with multicast DNS enabled. IPP traffic is unencrypted and requires no login.
-
-## Update
-
-Repeat the [installation steps](#install) with the newer release, then run `/etc/init.d/iprint restart`. Your settings are preserved.

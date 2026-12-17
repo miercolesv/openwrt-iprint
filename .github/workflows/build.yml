@@ -1,13 +1,3 @@
-# Builds and tests every pull request and push to main. On main, a VERSION
-# without a release yet gets a GitHub release and, when the secrets below are
-# set, a signed package feed on Cloudflare Pages. Running the workflow by hand
-# on main publishes the feed again, for example after adding the secrets.
-#
-# Repository secrets (all optional; without them the feed steps are skipped):
-#   APK_SIGN_KEY           EC P-256 private key (PEM) that signs the feed
-#   CF_PAGES_PROJECT       Cloudflare Pages project name (feed at https://<name>.pages.dev)
-#   CLOUDFLARE_API_TOKEN   token with "Cloudflare Pages: Edit" on the account
-#   CLOUDFLARE_ACCOUNT_ID  Cloudflare account ID
 name: build
 
 on:
@@ -28,8 +18,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     env:
-      FEED_URL: ${{ secrets.CF_PAGES_PROJECT != '' && format('https://{0}.pages.dev', secrets.CF_PAGES_PROJECT) || '' }}
-      FEED_KEY_SET: ${{ secrets.APK_SIGN_KEY != '' }}
+      FEED_URL: https://raw.githubusercontent.com/miercolesv/openwrt-iprint/feed
       PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v4
@@ -75,20 +64,6 @@ jobs:
           ./scripts/build native
           python3 tests/smoke.py build/native
 
-      - name: Feed public key
-        if: env.FEED_KEY_SET == 'true'
-        env:
-          APK_SIGN_KEY: ${{ secrets.APK_SIGN_KEY }}
-        run: |
-          (umask 077; printf '%s\n' "$APK_SIGN_KEY" > "$RUNNER_TEMP/feed.key")
-          openssl pkey -in "$RUNNER_TEMP/feed.key" -pubout > "$RUNNER_TEMP/iprint-feed.pem"
-          rm -f "$RUNNER_TEMP/feed.key"
-          if [ -f keys/iprint-feed.pem ] && ! diff -q "$RUNNER_TEMP/iprint-feed.pem" keys/iprint-feed.pem; then
-            echo "APK_SIGN_KEY does not match keys/iprint-feed.pem" >&2
-            exit 1
-          fi
-          echo "FEED_PUBKEY=$RUNNER_TEMP/iprint-feed.pem" >> "$GITHUB_ENV"
-
       - name: Build packages
         run: |
           ./scripts/build openwrt
@@ -106,17 +81,6 @@ jobs:
       - name: Install and feed tests
         run: tests/packages.sh
 
-      - name: Signed feed
-        if: env.FEED_KEY_SET == 'true'
-        env:
-          APK_SIGN_KEY: ${{ secrets.APK_SIGN_KEY }}
-        run: |
-          (umask 077; printf '%s\n' "$APK_SIGN_KEY" > "$RUNNER_TEMP/feed.key")
-          status=0
-          ./scripts/build-feed "$RUNNER_TEMP/feed.key" feed || status=$?
-          rm -f "$RUNNER_TEMP/feed.key"
-          exit $status
-
       - name: Check for a new release
         if: env.PUBLISH == 'true'
         env:
@@ -130,15 +94,22 @@ jobs:
             echo "NEW_RELEASE=true" >> "$GITHUB_ENV"
           fi
 
-      - name: Publish feed
-        if: >-
-          env.PUBLISH == 'true' && env.FEED_KEY_SET == 'true' && env.FEED_URL != '' &&
-          (env.NEW_RELEASE == 'true' || github.event_name == 'workflow_dispatch')
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy feed --project-name=${{ secrets.CF_PAGES_PROJECT }} --branch=main --commit-dirty=true
+      - name: Sign packages and index
+        if: env.PUBLISH == 'true' && (env.NEW_RELEASE == 'true' || github.event_name == 'workflow_dispatch')
+        env:
+          APK_SIGN_KEY: ${{ secrets.APK_SIGN_KEY }}
+        run: |
+          key="$RUNNER_TEMP/feed.key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$APK_SIGN_KEY" > "$key")
+          unset APK_SIGN_KEY
+          ./scripts/build-feed "$key" feed
+          cmp keys/iprint-feed.pem feed/iprint-feed.pem
+          export STAGING_DIR_HOST="$SDK/staging_dir/host"
+          "$STAGING_DIR_HOST/bin/apk" --keys-dir "$PWD/keys" verify feed/*.apk
+          version=$(cat VERSION)
+          cp "feed/iprint-$version.apk" "build/iprint-$version.aarch64_cortex-a53.apk"
+          cp "feed/luci-app-iprint-$version.apk" "build/luci-app-iprint-$version.noarch.apk"
 
       - name: Checksums
         run: cd build && sha256sum *.apk > SHA256SUMS && cat SHA256SUMS
@@ -156,9 +127,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$(cat VERSION)"
-          if [ -n "$FEED_URL" ] && [ "$FEED_KEY_SET" = true ]; then
-            notes="Install or update on the router: wget -O - $FEED_URL/install.sh | sh"
-          else
-            notes="Install or update: download both .apk files and SHA256SUMS, then follow Install or Update in the README."
-          fi
+          notes="Install or update on the router: wget -O - $FEED_URL/install.sh | sh"
           gh release create "$tag" build/*.apk build/SHA256SUMS --target "$GITHUB_SHA" --title "$tag" --notes "$notes"
+
+      - name: Publish signed feed
+        if: env.PUBLISH == 'true' && (env.NEW_RELEASE == 'true' || github.event_name == 'workflow_dispatch')
+        run: |
+          git fetch origin refs/heads/feed
+          git worktree add --detach "$RUNNER_TEMP/publish" FETCH_HEAD
+          # Keep previous APKs available to clients with a cached index.
+          cp feed/* "$RUNNER_TEMP/publish/"
+          cd "$RUNNER_TEMP/publish"
+          git add .
+          git diff --cached --quiet && exit 0
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Publish iprint from $GITHUB_SHA"
+          git push origin HEAD:refs/heads/feed

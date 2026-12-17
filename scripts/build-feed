@@ -18,6 +18,9 @@ mkdir -p "$out"
 # apk fetches NAME-VERSION.apk next to the index.
 cp "$build/iprint-$version.aarch64_cortex-a53.apk" "$out/iprint-$version.apk"
 cp "$build/luci-app-iprint-$version.noarch.apk" "$out/luci-app-iprint-$version.apk"
+for package in "$out"/*.apk; do
+    "$STAGING_DIR_HOST/bin/apk" adbsign --allow-untrusted --sign-key "$key" "$package"
+done
 "$STAGING_DIR_HOST/bin/apk" mkndx --allow-untrusted --sign-key "$key" \
     --output "$out/packages.adb" "$out"/*.apk
 printf '%s\n' "$pub" >"$out/iprint-feed.pem"
